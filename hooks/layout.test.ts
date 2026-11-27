@@ -2,7 +2,7 @@ import { describe, expect, test } from 'claude-code/testing'
 
 import type { AgentNode, FileTouch, LogEvent, MapSession } from '../types'
 import { STATIONS } from './classify'
-import { MIN_H, MIN_W, drawMap, layout, shownAgents } from './draw-map'
+import { MIN_H, MIN_W, agentKey, drawMap, layout, shownAgents } from './draw-map'
 import type { MapInput } from './draw-map'
 import { AGENT_LINGER, newAgent } from './model'
 
@@ -169,5 +169,50 @@ describe('shownAgents', () => {
     const child = newAgent('kid', 'explore-2', { parentId: 'a0', status: 'running' }, NOW)
     const ids = shownAgents([...old, child], NOW).map(s => s.node.id)
     expect(ids).toEqual(['a0', 'kid'])
+  })
+})
+
+describe('the pinned pop-up', () => {
+  const pinnedGroups = (svg: string) => svg.match(/<g id="p-[^"]*" class="pop pinned"/g) ?? []
+
+  test('a pinned core pop-up is always shown and has no hover rule', () => {
+    const svg = drawMap(input({ pinned: 'core' }))
+    expect(svg).toContain('<g id="p-core" class="pop pinned"')
+    expect(svg).not.toContain('svg:has(#n-core:hover) #p-core')
+    expect(svg).toContain('svg:has(#n-s-files:hover) #p-s-files')
+  })
+
+  test('the pinned pop-up is drawn first so a hovered one draws over it', () => {
+    const svg = drawMap(input({ pinned: 's-files' }))
+    const first = svg.indexOf('<g id="p-')
+    expect(first).toBeGreaterThanOrEqual(0)
+    expect(svg.slice(first)).toMatch(/^<g id="p-s-files" class="pop pinned"/)
+    expect(svg.indexOf('class="pop"')).toBeGreaterThan(first)
+  })
+
+  test('a pinned agent that is shown has exactly one pinned pop-up', () => {
+    const key = agentKey('a1')
+    const svg = drawMap(input({ agents: agents(4), pinned: key }))
+    expect(svg.match(new RegExp(`id="p-${key}"`, 'g'))).toHaveLength(1)
+    expect(svg).toContain(`<g id="p-${key}" class="pop pinned"`)
+  })
+
+  test('a pinned agent that has left the map keeps its pop-up', () => {
+    const old = agents(1, { status: 'completed', endTime: NOW - AGENT_LINGER - 1000 })
+    expect(shownAgents(old, NOW)).toHaveLength(0)
+    const key = agentKey('a0')
+    const svg = drawMap(input({ agents: old, pinned: key }))
+    expect(svg.match(new RegExp(`id="p-${key}"`, 'g'))).toHaveLength(1)
+    expect(svg).toContain(`<g id="p-${key}" class="pop pinned"`)
+  })
+
+  test('none or an unknown key pins nothing', () => {
+    for (const pinned of ['none', 'bogus', 'a-missing', undefined]) {
+      expect(pinnedGroups(drawMap(input({ agents: agents(2), pinned })))).toHaveLength(0)
+    }
+  })
+
+  test('agentKey drops characters outside [A-Za-z0-9_-]', () => {
+    expect(agentKey('ab:c/1')).toBe('a-abc1')
   })
 })

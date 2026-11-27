@@ -82,3 +82,19 @@ test('the SVG stays under the Svg limit with 20 agents and 300 events', () => {
   expect(svg.length).toBeLessThan(131_072)
   expect(svg.startsWith('<svg')).toBe(true)
 })
+
+test('the Details picker offers none, the core and the stations, and pinning draws a pinned pop-up', async ($, on) => {
+  engine(on)
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const pick = await ui.find({ key: 'pin' })
+  expect(pick).toBeDefined()
+  expect(pick?.type).toBe('Select')
+  const values = (pick?.props.options as { value: string }[]).map(o => o.value)
+  expect(values).toEqual(expect.arrayContaining(['none', 'core', 's-files']))
+  expect(JSON.stringify(await ui.find({ type: 'Svg' }))).not.toContain('pop pinned')
+
+  await ui.select({ key: 'pin', value: 'core' })
+  expect(JSON.stringify(await ui.find({ type: 'Svg' }))).toContain('pop pinned')
+  await ui.unmount()
+})

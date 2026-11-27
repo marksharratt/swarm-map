@@ -47,6 +47,8 @@ export type MapInput = {
   isDetailed: boolean
   /** A minimised widget: the core alone, no stations or agents. */
   isGlance?: boolean
+  /** The pop-up kept open: 'core', 's-<station>' or 'a-<agent>'; anything else pins none. */
+  pinned?: string
   name?: string
 }
 
@@ -179,11 +181,15 @@ type PopLine = { text: string; tone?: string; bold?: boolean }
 
 const line = (text: string, tone?: string, bold?: boolean): PopLine => ({ text: clip(text, POP_MAX_CHARS), tone, bold })
 
-function popups(g: Layout, pops: readonly Pop[]): { svg: string; css: string } {
+/** The pop-up key for an agent: its id with anything outside [A-Za-z0-9_-] dropped. */
+export const agentKey = (id: string) => `a-${id.replace(/[^A-Za-z0-9_-]/g, '')}`
+
+function popups(g: Layout, pops: readonly Pop[], pinned: string | undefined): { svg: string; css: string } {
   const svg: string[] = []
   const css: string[] = []
   for (const p of pops) {
     if (p.lines.length === 0) continue
+    const isPinned = p.key === pinned
     const width = Math.min(g.w - 12, Math.max(...p.lines.map(l => l.text.length)) * POP_CHAR + 20)
     const height = p.lines.length * POP_LINE + 12
     // Beside the node, on whichever side has room, kept inside the drawing.
@@ -197,15 +203,23 @@ function popups(g: Layout, pops: readonly Pop[]): { svg: string; css: string } {
           `${l.bold ? 'font-weight="600" ' : ''}fill="${l.tone ?? c('ash')}">${esc(l.text)}</text>`,
       )
       .join('')
+    // A pinned pop-up is part of every frame, so it survives the redraws that
+    // close a hovered one; its node gets a ring so it is clear what it belongs to.
     svg.push(
-      `<g id="p-${p.key}" class="pop"><rect x="${r1(x)}" y="${r1(y)}" width="${r1(width)}" height="${r1(height)}" ` +
-        `rx="7" fill="${c('raised')}" stroke="${c('line')}" stroke-width="1" opacity="0.97"/>${rows}</g>`,
+      `<g id="p-${p.key}" class="pop${isPinned ? ' pinned' : ''}">` +
+        (isPinned
+          ? `<circle cx="${r1(p.at.x)}" cy="${r1(p.at.y)}" r="${r1(p.r + 6)}" fill="none" stroke="${c('accent')}" ` +
+            `stroke-width="1.2" stroke-dasharray="3 3"/>`
+          : '') +
+        `<rect x="${r1(x)}" y="${r1(y)}" width="${r1(width)}" height="${r1(height)}" ` +
+        `rx="7" fill="${c('raised')}" stroke="${isPinned ? c('accent') : c('line')}" stroke-width="1" opacity="0.97"/>${rows}</g>`,
     )
-    css.push(`svg:has(#n-${p.key}:hover) #p-${p.key}{display:inline}`)
+    if (!isPinned) css.push(`svg:has(#n-${p.key}:hover) #p-${p.key}{display:inline}`)
   }
   return {
     svg: svg.join(''),
-    css: `.pop{display:none;pointer-events:none}.hit{cursor:default}${css.join('')}`,
+    // While something is pinned, a hovered pop-up still shows, drawn above it.
+    css: `.pop{display:none;pointer-events:none}.pop.pinned{display:inline}.hit{cursor:default}${css.join('')}`,
   }
 }
 
@@ -268,7 +282,7 @@ function agentPop(a: AgentNode, at: Pt, r: number, input: MapInput): Pop {
   if (used) lines.push(line(used, c('dim')))
   const recent = input.events.filter(e => e.loop === a.id && e.kind === 'tool').slice(-5).reverse()
   for (const e of recent) lines.push(eventLine(e, input.agents, false))
-  return { key: `a-${a.id.replace(/[^A-Za-z0-9_-]/g, '')}`, at, r, lines }
+  return { key: agentKey(a.id), at, r, lines }
 }
 
 function corePop(g: Layout, s: MapSession): Pop {
@@ -589,8 +603,7 @@ function satellites(g: Layout, input: MapInput, shown: readonly { node: AgentNod
       tether = tetherPath(g, start, end, false)
     }
 
-    const key = `a-${a.id.replace(/[^A-Za-z0-9_-]/g, '')}`
-    out.push(`<g id="n-${key}" opacity="${r1(fade)}">`)
+    out.push(`<g id="n-${agentKey(a.id)}" opacity="${r1(fade)}">`)
     out.push(
       `<path d="${tether}" fill="none" stroke="${live ? c('accent') : c('line')}" stroke-width="1" ` +
         `stroke-dasharray="${live ? '3 3' : '1 4'}" opacity="0.7">` +
@@ -706,7 +719,15 @@ export function drawMap(input: MapInput): string {
   }
   pops.unshift(corePop(g, input.session))
   for (const s of STATIONS) pops.push(stationPop(g, s.id, input))
-  const pop = popups(g, pops)
+  // A pinned agent that has left the map keeps its pop-up, by the Agents station.
+  const pinned = input.pinned
+  if (pinned?.startsWith('a-') && !pops.some(p => p.key === pinned)) {
+    const a = input.agents.find(x => agentKey(x.id) === pinned)
+    if (a) pops.push(agentPop(a, stationAt(g, 'agents'), ST_R, input))
+  }
+  // The pinned one goes first so a hovered pop-up draws over it.
+  pops.sort((x, y) => Number(y.key === pinned) - Number(x.key === pinned))
+  const pop = popups(g, pops, pinned)
   return (
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${r1(g.w)} ${r1(g.h)}" ` +
     `width="${r1(g.w)}" height="${r1(g.h)}" preserveAspectRatio="xMidYMid meet">` +

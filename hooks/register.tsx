@@ -27,7 +27,7 @@ export const agents = atom({ plugin: 'swarm-map', key: 'agents' }, [] as AgentNo
 export const session = atom({ plugin: 'swarm-map', key: 'session' }, EMPTY_SESSION, { shape: 'session-2' })
 export const tally = atom({ plugin: 'swarm-map', key: 'tally' }, {} as Tally, { shape: 'tally-1' })
 export const files = atom({ plugin: 'swarm-map', key: 'files' }, [] as FileTouch[], { shape: 'files-1' })
-export const ui = atom({ plugin: 'swarm-map', key: 'ui' }, DEFAULT_UI, { shape: 'ui-1' })
+export const ui = atom({ plugin: 'swarm-map', key: 'ui' }, DEFAULT_UI, { shape: 'ui-2' })
 
 const PANE = 'swarm-map'
 const TITLE = 'Swarm map'
@@ -321,6 +321,7 @@ export const register: Register = on => {
         void $.store.set(VIEW_KEY, view)
       },
       setFilter: filter => void update($, ui, (u): UiState => ({ ...u, filter })),
+      setPinned: pinned => void update($, ui, (u): UiState => ({ ...u, pinned })),
       openAgent: agentId => void $.ui.view({ agentId }),
     }
     const size = paneSize(

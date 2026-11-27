@@ -2,7 +2,7 @@
 // own elements; the map itself is one Svg.
 import type { AgentNode, FileTouch, LogEvent, MapSession, Tally, UiState } from '../types'
 import { STATIONS, modelShort } from './classify'
-import { drawMap } from './draw-map'
+import { agentKey, drawMap } from './draw-map'
 import { burnRisk, fmtMs, fmtTokens, fmtUsd, foldLog, isLive, pct } from './model'
 import { DARK } from './palette'
 
@@ -19,6 +19,7 @@ export type Snapshot = {
 export type Actions = {
   setView: (view: UiState['view']) => void
   setFilter: (filter: string) => void
+  setPinned: (pinned: string) => void
   openAgent: (agentId: string) => void
 }
 
@@ -26,7 +27,7 @@ export type Actions = {
 // module serves the pane hook; the hook passes the resolved table in.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type El = (props: any, ...children: any[]) => any
-export type Elements = { Box: El; Text: El; Button: El; Svg: El; Progress: El }
+export type Elements = { Box: El; Text: El; Button: El; Svg: El; Progress: El; Select: El }
 
 const MARK: Record<string, string> = { running: '●', done: '·', error: '✕' }
 
@@ -61,16 +62,37 @@ function tagOf(agents: readonly AgentNode[], loop: string): string {
   return agents.find(a => a.id === loop)?.tag ?? 'agent'
 }
 
+/** What the Details picker offers: nothing, the core, each station, then agents, live first. */
+export function pinOptions(s: Snapshot): { value: string; label: string }[] {
+  const agents = [...s.agents]
+    .sort((a, b) => Number(isLive(b)) - Number(isLive(a)) || b.startTime - a.startTime)
+    .slice(0, 20)
+  return [
+    { value: 'none', label: 'None' },
+    { value: 'core', label: 'Claude' },
+    ...STATIONS.map(st => ({ value: `s-${st.id}`, label: st.label })),
+    ...agents.map(a => ({
+      value: agentKey(a.id),
+      label: `${isLive(a) ? '● ' : ''}${a.tag}: ${a.description.slice(0, 28) || a.type}`,
+    })),
+  ]
+}
+
 function Header(el: Elements, s: Snapshot, act: Actions) {
-  const { Box, Text, Button } = el
+  const { Box, Text, Button, Select } = el
   const live = s.agents.filter(isLive).length
   const detailed = s.ui.view === 'detailed'
+  const options = pinOptions(s)
+  // A pin whose agent has gone from state reads as none.
+  const pinned = options.some(o => o.value === s.ui.pinned) ? s.ui.pinned : 'none'
   return (
     <Box flexDirection="row" justifyContent="space-between" alignItems="center" gap={1}>
-      <Text mono tabular dimColor>
+      <Text mono tabular dimColor wrap="truncate-end">
         {modelShort(s.session.model) || 'model'} · ctx {s.session.contextPct}% · {fmtUsd(s.session.usd)} est. · {live}{' '}
         agent{live === 1 ? '' : 's'} active
       </Text>
+      <Box flexGrow={1} />
+      <Select key="pin" label="Details" options={options} value={pinned} onSelect={(v: string) => act.setPinned(v)} />
       <Button key="view" plain onPress={() => act.setView(detailed ? 'simple' : 'detailed')}>
         {detailed ? 'Simple view' : 'Detailed view'}
       </Button>
@@ -110,6 +132,7 @@ function MapBox(el: Elements, s: Snapshot, width: number, height: number, isGlan
     files: s.files,
     isDetailed: s.ui.view === 'detailed',
     isGlance,
+    pinned: s.ui.pinned,
   })
   const live = s.agents.filter(isLive)
   const alt =

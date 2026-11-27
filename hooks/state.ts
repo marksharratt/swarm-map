@@ -22,4 +22,4 @@ export const EMPTY_SESSION: MapSession = {
   compactedAt: 0,
 }
 
-export const DEFAULT_UI: UiState = { view: 'simple', filter: 'all' }
+export const DEFAULT_UI: UiState = { view: 'simple', filter: 'all', pinned: 'none' }

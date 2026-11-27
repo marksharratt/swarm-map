@@ -22,7 +22,9 @@ Hover any node for a pop-up:
 - **A station:** its call count and its latest calls, with the agent that made each. **Files** also lists the files touched with read and edit counts; **Agents** lists every agent of the session.
 - **An agent:** its task, tag, type, model and effort, status and elapsed time, tokens and cost, input, output and cache tokens, what it is doing now, which stations it used, and its latest calls.
 
-Pop-ups open on hover only: the map is drawn in a frame that runs no script, so it cannot react to clicks. To open an agent's transcript, use its name in the Detailed view.
+Each update redraws the map, which closes a hovered pop-up. To keep one open, pick its node in the **Details** menu in the header: the pinned pop-up is drawn into every update, outlined in amber with a dashed ring on its node, and its figures stay live. Hovering another node still shows that one on top. A pinned agent that has left the map keeps its pop-up beside the Agents station. Pick **None** to unpin.
+
+The map is drawn in a frame that runs no script, so clicking a node does nothing. To open an agent's transcript, use its name in the Detailed view.
 
 ## Simple view and Detailed view
 
