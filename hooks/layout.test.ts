@@ -256,3 +256,34 @@ describe('design polish', () => {
     }
   })
 })
+
+describe('route trail', () => {
+  test('the Map view draws the route between recently used stations, not only the Details view', () => {
+    const now = 1_000_000
+    const events: LogEvent[] = (['plan', 'shell', 'files'] as const).map((station, i) => ({
+      id: `r${i}`,
+      t: now - 5000 + i * 1000,
+      loop: 'main',
+      kind: 'tool',
+      station,
+      label: station,
+      status: 'done',
+      ms: 50,
+    }))
+    const input: MapInput = {
+      now,
+      width: 560,
+      height: 600,
+      session,
+      tally: {},
+      events,
+      agents: [],
+      files: [],
+      isDetailed: false,
+    }
+    // Two legs: plan to shell, then shell to files, each a quadratic curve.
+    const legs = (drawMap(input).match(/<path d="M[\d.,-]+ Q/g) ?? []).length
+    expect(legs).toBe(2)
+    expect((drawMap({ ...input, isDetailed: true }).match(/<path d="M[\d.,-]+ Q/g) ?? []).length).toBe(2)
+  })
+})

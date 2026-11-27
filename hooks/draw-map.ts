@@ -720,7 +720,7 @@ export function drawMap(input: MapInput): string {
   const pops: Pop[] = []
   const body = [
     backdrop(g),
-    input.isDetailed ? route(g, input.events, input.now) : '',
+    route(g, input.events, input.now),
     spokes(g, input.tally),
     pulses(g, input.events, input.now),
     stations(g, input.tally, input.now),

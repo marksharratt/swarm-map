@@ -8,6 +8,7 @@ The mod targets the Claude desktop app only. On any other surface the pane shows
 
 - **Claude disc.** The central disc shows the model name and the context percentage. The arc around it fills clockwise with context use: ash under 70%, amber from 70 to 89%, red from 90%.
 - **Nine stations.** Files, Search, Shell, Web, MCP, Agents, Skills, Memory and Plan sit on a ring around the disc. Each shows its call count once it has been used; a station not yet used this session fades back. Memory covers `CLAUDE.md`, `MEMORY.md` and Claude's memory folders. Shell commands that are network tools (such as `curl`, `gh` or `git push`) count under Web.
+- **Route.** Curved lines link the stations Claude moved between, newest brightest. Each leg fades out 40 to 60 seconds after its call, so an idle map shows none.
 - **Pulses.** Each tool call sends a pulse out to its station and an answer back: grey for success, red for an error. A station that is running glows and shows a count when several calls overlap. Spokes thicken with use.
 - **Error badges.** A failed call puts a red badge with the error count on its station for a few seconds.
 - **Subagents.** Each subagent is its own node in a band beside the ring, with a context arc, its token count and its estimated cost. Nested agents are tethered to their parent. A node pulses red when it is past half full and may fill its window within two minutes at its current rate, and a toast and a log line warn once. Finished agents fade and leave the map after a minute.
@@ -31,7 +32,7 @@ The map is drawn in a frame that runs no script, so clicking a node does nothing
 Two buttons at the top right, **Map** and **Details**, switch between them; the current view is highlighted. In a narrow pane they move to their own line under the status.
 
 - **Map view.** The map alone, at most about as tall as it is wide, under a one-line header: what is running, context and estimated cost. The details are in the pop-ups.
-- **Details view.** A shorter map with the route Claude has taken between stations in the last minute and a tick on each agent for each station it used. Below it: a per-station summary, one row per agent (status, task, tag, tokens, cost, elapsed time, context bar, current activity, token trend, model, effort, input, output and cache tokens, and tool count), a session panel (context breakdown and rate limits), the files touched, and the event log with filters.
+- **Details view.** A shorter map with a tick on each agent for each station it used. Below it: a per-station summary, one row per agent (status, task, tag, tokens, cost, elapsed time, context bar, current activity, token trend, model, effort, input, output and cache tokens, and tool count), a session panel (context breakdown and rate limits), the files touched, and the event log with filters.
 
 When the desktop app minimises the pane to a widget, it shows the Claude disc and the number of active agents.
 
