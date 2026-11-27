@@ -123,7 +123,7 @@ export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     await $.command.register({
       name: 'swarm-map',
-      description: 'Open the swarm map pane; add "simple" or "detailed" to pick a view',
+      description: 'Open the swarm map pane; add "map" or "details" to pick a view',
     })
     const saved = await $.store.get(VIEW_KEY)
     if (saved === 'simple' || saved === 'detailed') {
@@ -136,14 +136,16 @@ export const register: Register = on => {
   })
 
   on('command.run', { command: 'swarm-map' }, async ($, e) => {
+    // The buttons say Map and Details; the stored names stay simple and detailed.
     const arg = e.args.trim().toLowerCase()
-    if (arg === 'simple' || arg === 'detailed') {
-      const view: ViewMode = arg
+    const view: ViewMode | undefined =
+      arg === 'map' || arg === 'simple' ? 'simple' : arg === 'details' || arg === 'detailed' ? 'detailed' : undefined
+    if (view) {
       await update($, ui, (u): UiState => ({ ...u, view }))
-      await $.store.set(VIEW_KEY, arg)
+      await $.store.set(VIEW_KEY, view)
     }
     await $.ui.open({ id: PANE, title: TITLE })
-    return { text: `Swarm map opened${arg === 'simple' || arg === 'detailed' ? ` in the ${arg} view` : ''}.` }
+    return { text: `Swarm map opened${view ? ` in the ${view === 'simple' ? 'Map' : 'Details'} view` : ''}.` }
   })
 
   on('tool.call', async ($, e, next) => {

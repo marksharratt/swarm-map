@@ -2,7 +2,7 @@
 // own elements; the map itself is one Svg.
 import type { AgentNode, FileTouch, LogEvent, MapSession, Tally, UiState } from '../types'
 import { STATIONS, modelShort } from './classify'
-import { agentKey, drawMap } from './draw-map'
+import { agentKey, drawMap, shownAgents } from './draw-map'
 import { burnRisk, fmtMs, fmtTokens, fmtUsd, foldLog, isLive, pct } from './model'
 import { DARK } from './palette'
 
@@ -62,11 +62,16 @@ function tagOf(agents: readonly AgentNode[], loop: string): string {
   return agents.find(a => a.id === loop)?.tag ?? 'agent'
 }
 
-/** What the Details picker offers: nothing, the core, each station, then agents, live first. */
+/**
+ * What the Pin menu offers: nothing, the core, each station, then the agents
+ * on the map (running or just finished), plus whichever agent is pinned now.
+ */
 export function pinOptions(s: Snapshot): { value: string; label: string }[] {
+  const onMap = new Set(shownAgents(s.agents, s.now).map(x => x.node.id))
   const agents = [...s.agents]
+    .filter(a => onMap.has(a.id) || agentKey(a.id) === s.ui.pinned)
     .sort((a, b) => Number(isLive(b)) - Number(isLive(a)) || b.startTime - a.startTime)
-    .slice(0, 20)
+    .slice(0, 12)
   return [
     { value: 'none', label: 'None' },
     { value: 'core', label: 'Claude' },
@@ -78,24 +83,41 @@ export function pinOptions(s: Snapshot): { value: string; label: string }[] {
   ]
 }
 
+/** The live state first: what is running, then context and spend. The disc already names the model. */
+function statusLine(s: Snapshot): string {
+  const live = s.agents.filter(isLive).length
+  const running = s.events.some(e => e.status === 'running')
+  const state = live > 0 ? `${live} agent${live === 1 ? '' : 's'} running` : running ? 'Working' : 'Idle'
+  return `${state} · context ${s.session.contextPct}% · ${fmtUsd(s.session.usd)} est.`
+}
+
+/**
+ * One row that wraps rather than overlaps: the status takes what room is
+ * left, and the controls move to their own line when the pane is narrow.
+ * The view switch is a pair of real buttons, the current view marked primary.
+ */
 function Header(el: Elements, s: Snapshot, act: Actions) {
   const { Box, Text, Button, Select } = el
-  const live = s.agents.filter(isLive).length
   const detailed = s.ui.view === 'detailed'
   const options = pinOptions(s)
   // A pin whose agent has gone from state reads as none.
   const pinned = options.some(o => o.value === s.ui.pinned) ? s.ui.pinned : 'none'
   return (
-    <Box flexDirection="row" justifyContent="space-between" alignItems="center" gap={1}>
-      <Text mono tabular dimColor wrap="truncate-end">
-        {modelShort(s.session.model) || 'model'} · ctx {s.session.contextPct}% · {fmtUsd(s.session.usd)} est. · {live}{' '}
-        agent{live === 1 ? '' : 's'} active
-      </Text>
-      <Box flexGrow={1} />
-      <Select key="pin" label="Details" options={options} value={pinned} onSelect={(v: string) => act.setPinned(v)} />
-      <Button key="view" plain onPress={() => act.setView(detailed ? 'simple' : 'detailed')}>
-        {detailed ? 'Simple view' : 'Detailed view'}
-      </Button>
+    <Box flexDirection="row" flexWrap="wrap" alignItems="center" columnGap={2} rowGap={1}>
+      <Box flexGrow={1} flexShrink={1} minWidth={24}>
+        <Text mono tabular dimColor wrap="truncate-end">
+          {statusLine(s)}
+        </Text>
+      </Box>
+      <Box flexDirection="row" alignItems="center" gap={1} flexShrink={0}>
+        <Select key="pin" label="Pin" options={options} value={pinned} onSelect={(v: string) => act.setPinned(v)} />
+        <Button key="view-simple" variant={detailed ? 'secondary' : 'primary'} onPress={() => act.setView('simple')}>
+          Map
+        </Button>
+        <Button key="view-detailed" variant={detailed ? 'primary' : 'secondary'} onPress={() => act.setView('detailed')}>
+          Details
+        </Button>
+      </Box>
     </Box>
   )
 }
@@ -346,10 +368,13 @@ const HEADER_PX = 34
 export function SimpleView(el: Elements, s: Snapshot, act: Actions, size: PaneSize) {
   const { Box } = el
   if (size.isWidget) return MapBox(el, s, 120, 120, true)
+  // No taller than about its width: a tall pane gets a compact map and free
+  // space below it, not a stretched ring of mostly idle stations.
+  const mapH = Math.max(260, Math.min(size.height - HEADER_PX, size.width * 1.05))
   return (
     <Box flexDirection="column" gap={1}>
       {Header(el, s, act)}
-      {MapBox(el, s, size.width, Math.max(260, size.height - HEADER_PX))}
+      {MapBox(el, s, size.width, mapH)}
     </Box>
   )
 }

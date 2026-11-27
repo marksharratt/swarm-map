@@ -216,3 +216,43 @@ describe('the pinned pop-up', () => {
     expect(agentKey('ab:c/1')).toBe('a-abc1')
   })
 })
+
+describe('design polish', () => {
+  test('a pinned agent pop-up in the lower band opens above its node', () => {
+    const list = agents(4)
+    const shown = shownAgents(list, NOW)
+    const g = layout(560, 760, shown.length)
+    const key = agentKey(shown[0]!.node.id)
+    const svg = drawMap(input({ width: 560, height: 760, agents: list, pinned: key }))
+    const group = svg.match(new RegExp(`<g id="p-${key}" class="pop pinned">(.*?)</g>`))
+    expect(group).not.toBeNull()
+    const rect = group![1]!.match(/<rect x="[^"]*" y="([\d.-]+)" width="[^"]*" height="([\d.-]+)"/)
+    expect(rect).not.toBeNull()
+    const slot = g.slots[0]!
+    expect(Number(rect![1]) + Number(rect![2])).toBeLessThanOrEqual(slot.y)
+  })
+
+  test('an unused station sits back with no count, a used one does not', () => {
+    const idle = drawMap(input({ tally: {} }))
+    const idleGroup = idle.match(/<g id="n-s-files"([^>]*)>(.*?)<\/g>/s)
+    expect(idleGroup![1]).toContain('opacity="0.55"')
+    expect(idleGroup![2]).not.toMatch(/>\d+<\/text>/)
+
+    const used = drawMap(input({ tally: { files: { count: 3, errors: 0, running: 0, lastAt: 0, errorAt: 0 } } }))
+    const usedGroup = used.match(/<g id="n-s-files"([^>]*)>(.*?)<\/g>/s)
+    expect(usedGroup![1]).not.toContain('opacity')
+    expect(usedGroup![2]).toContain('>3</text>')
+  })
+
+  test('no text is drawn below 9px', () => {
+    const events: LogEvent[] = [
+      { id: 'e1', t: NOW - 500, loop: 'main', kind: 'tool', station: 'files', label: 'Read c/notes.md', status: 'error', ms: 40 },
+    ]
+    const tally = { files: { count: 3, errors: 2, running: 2, lastAt: NOW, errorAt: NOW } }
+    for (const [w, h] of SIZES) {
+      const svg = drawMap(input({ width: w, height: h, agents: agents(4), events, tally }))
+      expect(svg).not.toContain('font-size="8"')
+      expect(svg).not.toContain('font-size="8.5"')
+    }
+  })
+})

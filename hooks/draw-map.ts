@@ -192,10 +192,17 @@ function popups(g: Layout, pops: readonly Pop[], pinned: string | undefined): { 
     const isPinned = p.key === pinned
     const width = Math.min(g.w - 12, Math.max(...p.lines.map(l => l.text.length)) * POP_CHAR + 20)
     const height = p.lines.length * POP_LINE + 12
-    // Beside the node, on whichever side has room, kept inside the drawing.
+    // An agent in the band below the ring opens upwards, into the ring's open
+    // lower area, so it never covers its neighbours. Anything else opens beside
+    // its node, on whichever side has room. All are kept inside the drawing.
+    const isInLowerBand = p.key.startsWith('a-') && g.side === 'bottom' && p.at.y > g.cy + g.ry
     const right = p.at.x + p.r + 10 + width <= g.w - 6
-    const x = clamp(right ? p.at.x + p.r + 10 : p.at.x - p.r - 10 - width, 6, g.w - width - 6)
-    const y = clamp(p.at.y - height / 2, 6, g.h - height - 6)
+    const x = isInLowerBand
+      ? clamp(p.at.x - width / 2, 6, g.w - width - 6)
+      : clamp(right ? p.at.x + p.r + 10 : p.at.x - p.r - 10 - width, 6, g.w - width - 6)
+    const y = isInLowerBand
+      ? clamp(p.at.y - p.r - 10 - height, 6, g.h - height - 6)
+      : clamp(p.at.y - height / 2, 6, g.h - height - 6)
     const rows = p.lines
       .map(
         (l, i) =>
@@ -275,8 +282,12 @@ function agentPop(a: AgentNode, at: Pt, r: number, input: MapInput): Pop {
       live ? c('accent') : a.status === 'completed' ? c('teal') : c('red'),
     ),
     line(`${fmtTokens(a.tokenCount)} of ${fmtTokens(a.window)} tokens (${fill}%) · ${fmtUsd(a.usd)} est.`),
-    line(`in ${fmtTokens(a.input)} · out ${fmtTokens(a.output)} · cache ${fmtTokens(a.cacheRead)}/${fmtTokens(a.cacheWrite)}`, c('dim')),
   ]
+  if (a.input + a.output + a.cacheRead + a.cacheWrite > 0) {
+    lines.push(
+      line(`in ${fmtTokens(a.input)} · out ${fmtTokens(a.output)} · cache ${fmtTokens(a.cacheRead)}/${fmtTokens(a.cacheWrite)}`, c('dim')),
+    )
+  }
   if (a.label) lines.push(line(`Now: ${a.label}`, c('hot')))
   if (left !== undefined) lines.push(line(`May fill its window in about ${Math.round(left)} s`, c('red')))
   if (used) lines.push(line(used, c('dim')))
@@ -437,7 +448,9 @@ function stations(g: Layout, t: Tally, now: number): string {
           : c('ash')
     const x = r1(p.x)
     const y = r1(p.y)
-    const parts: string[] = [`<g id="n-s-${s.id}">`]
+    const count = n?.count ?? 0
+    // A station never used this session sits back, so the used ones read first.
+    const parts: string[] = [`<g id="n-s-${s.id}"${count === 0 ? ' opacity="0.55"' : ''}>`]
     if (running) {
       parts.push(
         `<circle cx="${x}" cy="${y}" r="32" fill="${c('accent')}" opacity="0.16"/>`,
@@ -460,19 +473,19 @@ function stations(g: Layout, t: Tally, now: number): string {
       `<path transform="translate(${x},${y})" d="${ICONS[s.id]}" fill="none" stroke="${glyph}" ` +
         `stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/>`,
       label(p.x, p.y + 36, s.label, 11.5, running || sinceUse < 3200 ? c('bone') : c('ash')),
-      label(p.x, p.y + 48, String(n?.count ?? 0), 9.5, c('dim')),
     )
+    if (count > 0) parts.push(label(p.x, p.y + 48, String(count), 10, c('dim')))
     if (n && n.errors > 0 && hasError) {
       parts.push(
         `<circle cx="${r1(p.x - 16)}" cy="${r1(p.y - 16)}" r="7.5" fill="${c('red')}"/>` +
-          `<text x="${r1(p.x - 16)}" y="${r1(p.y - 13)}" text-anchor="middle" font-size="8" fill="#fff">` +
+          `<text x="${r1(p.x - 16)}" y="${r1(p.y - 13)}" text-anchor="middle" font-size="9" font-weight="600" fill="${c('ground')}">` +
           `${n.errors > 99 ? '99+' : n.errors}</text>`,
       )
     }
     if ((n?.running ?? 0) > 1) {
       parts.push(
         `<rect x="${r1(p.x + 9)}" y="${r1(p.y - 24)}" width="18" height="12" rx="6" fill="${c('accent')}"/>` +
-          `<text x="${r1(p.x + 18)}" y="${r1(p.y - 15)}" text-anchor="middle" font-size="8" fill="${c('ground')}">` +
+          `<text x="${r1(p.x + 18)}" y="${r1(p.y - 15)}" text-anchor="middle" font-size="9" font-weight="600" fill="${c('ground')}">` +
           `×${n!.running}</text>`,
       )
     }
@@ -496,7 +509,7 @@ function core(g: Layout, s: MapSession, now: number, name: string, isBusy: boole
     `<circle cx="${X}" cy="${Y}" r="${CORE_R}" fill="${c('raised')}" stroke="${isBusy ? c('accent') : c('line')}" stroke-width="1.3"/>`,
     `<circle cx="${X}" cy="${Y}" r="46" fill="none" stroke="${c('spoke')}" stroke-width="2.2"/>`,
     `<path d="${arc(cx, cy, 46, s.contextPct / 100)}" fill="none" stroke="${tone}" stroke-width="2.2" stroke-linecap="round"/>`,
-    label(cx, cy - 17, `${s.contextPct}%`, 8, c('dim')),
+    label(cx, cy - 17, `${s.contextPct}%`, 10, c(s.contextPct >= 70 ? fillTone(s.contextPct) : 'ash'), 600),
     label(cx, cy + 4, name, name.length > 7 ? 11 : 13, c('bone'), 600),
     label(cx, cy + 17, modelShort(s.model), 9, modelHot ? c('hot') : c('ash')),
     hit({ x: cx, y: cy }, 48),
@@ -662,7 +675,7 @@ function satellites(g: Layout, input: MapInput, shown: readonly { node: AgentNod
     const ly = p.y + r + 16
     out.push(
       label(p.x, ly, shortLabel(a.description || a.type), 9.5, live ? c('bone') : c('ash')),
-      label(p.x, ly + 11, `${fmtTokens(a.tokenCount)} · ${fmtUsd(a.usd)}`, 8.5, c('dim')),
+      label(p.x, ly + 12, `${fmtTokens(a.tokenCount)} · ${fmtUsd(a.usd)}`, 9, c('dim')),
       hit(p, r + 12),
       '</g>',
     )

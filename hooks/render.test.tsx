@@ -26,6 +26,8 @@ function engine(on: Parameters<TestBody>[1]) {
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('tool.call', () => ({ result: {} }))
   on('agent.list', () => ({ value: [] }))
+  on('store.get', () => ({ value: undefined }))
+  on('store.set', () => ({ value: undefined }))
 }
 
 test('the pane draws the map with the tool call in its pop-up on desktop', async ($, on) => {
@@ -96,5 +98,66 @@ test('the Details picker offers none, the core and the stations, and pinning dra
 
   await ui.select({ key: 'pin', value: 'core' })
   expect(JSON.stringify(await ui.find({ type: 'Svg' }))).toContain('pop pinned')
+  await ui.unmount()
+})
+
+test('the header has Map and Details buttons that switch the view', async ($, on) => {
+  engine(on)
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await ui.find({ key: 'view-simple' })).toBeDefined()
+  expect(await ui.find({ key: 'view-detailed' })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: 'Agents' })).toBeUndefined()
+
+  await ui.press({ key: 'view-detailed' })
+  expect(await ui.find({ type: 'Text', text: 'Agents' })).toBeDefined()
+
+  await ui.press({ key: 'view-simple' })
+  expect(await ui.find({ type: 'Text', text: 'Agents' })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('the status line starts with Idle when nothing runs', async ($, on) => {
+  engine(on)
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: /^Idle/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('with no agents the Pin menu offers only none, the core and the stations', async ($, on) => {
+  engine(on)
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  const pick = await ui.find({ key: 'pin' })
+  const values = (pick?.props.options as { value: string }[]).map(o => o.value)
+  expect(values).toEqual([
+    'none',
+    'core',
+    's-files',
+    's-search',
+    's-shell',
+    's-web',
+    's-mcp',
+    's-agents',
+    's-skills',
+    's-memory',
+    's-plan',
+  ])
+  await ui.unmount()
+})
+
+test('the command opens the Details view when given details', async ($, on) => {
+  engine(on)
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  expect(await ui.find({ type: 'Text', text: 'Agents' })).toBeUndefined()
+  await $.command.run({
+    command: 'swarm-map',
+    args: 'details',
+    origin: { kind: 'plugin', name: 'swarm-map' },
+    presentation: { isFullscreen: true, columns: 120 },
+  })
+  expect(await ui.find({ type: 'Text', text: 'Agents' })).toBeDefined()
   await ui.unmount()
 })
