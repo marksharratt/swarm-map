@@ -80,10 +80,10 @@ function Header(el: Elements, s: Snapshot, act: Actions) {
 
 /**
  * The pane's size in CSS pixels, from its size in cells of the code font.
- * The desktop app's code font is about 7.8 px across and 19 px a line.
+ * The desktop app reports about 9 px a column and 19 px a line (measured).
  */
 export type PaneSize = { width: number; height: number; isWidget: boolean }
-const CELL_W = 7.8
+const CELL_W = 9
 const CELL_H = 19
 
 export function paneSize(columns: number | undefined, rows: number | undefined, isWidget: boolean): PaneSize {
