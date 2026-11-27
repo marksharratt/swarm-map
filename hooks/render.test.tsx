@@ -28,14 +28,17 @@ function engine(on: Parameters<TestBody>[1]) {
   on('agent.list', () => ({ value: [] }))
 }
 
-test('the pane draws the map and logs a tool call on desktop', async ($, on) => {
+test('the pane draws the map with the tool call in its pop-up on desktop', async ($, on) => {
   engine(on)
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
   await $.tool.call({ tool: 'Read', file_path: '/a/b/c/notes.md' })
 
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  expect(await ui.find({ type: 'Svg' })).toBeDefined()
-  expect((await ui.find({ type: 'Text', text: /Read b?\/?c\/notes\.md|Read c\/notes\.md/ }))?.text).toContain('c/notes.md')
+  // Simple view is the map alone: the call shows in the Files pop-up inside it.
+  const map = await ui.find({ type: 'Svg' })
+  expect(map).toBeDefined()
+  expect(JSON.stringify(map)).toContain('Read c/notes.md')
+  expect(JSON.stringify(map)).not.toContain('/a/b/c/notes.md')
   await ui.unmount()
 })
 
@@ -75,7 +78,7 @@ test('the SVG stays under the Svg limit with 20 agents and 300 events', () => {
     ms: 120,
   }))
   const tally = { files: { count: 99, errors: 2, running: 3, lastAt: now, errorAt: now } }
-  const svg = drawMap({ now, session: { ...EMPTY_SESSION, contextPct: 74, model: 'claude-opus-5-5' }, tally, events, agents, isDetailed: true })
+  const svg = drawMap({ now, width: 520, height: 600, files: [], session: { ...EMPTY_SESSION, contextPct: 74, model: 'claude-opus-5-5' }, tally, events, agents, isDetailed: true })
   expect(svg.length).toBeLessThan(131_072)
   expect(svg.startsWith('<svg')).toBe(true)
 })

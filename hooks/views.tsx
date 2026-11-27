@@ -2,8 +2,8 @@
 // own elements; the map itself is one Svg.
 import type { AgentNode, FileTouch, LogEvent, MapSession, Tally, UiState } from '../types'
 import { STATIONS, modelShort } from './classify'
-import { drawMap, mapHeight, W } from './draw-map'
-import { fmtMs, fmtTokens, fmtUsd, foldLog, isLive, pct, secondsToFull } from './model'
+import { drawMap } from './draw-map'
+import { burnRisk, fmtMs, fmtTokens, fmtUsd, foldLog, isLive, pct } from './model'
 import { DARK } from './palette'
 
 export type Snapshot = {
@@ -49,7 +49,7 @@ function sparkline(samples: readonly number[], window: number): string {
   const pts = samples
     .map((v, i) => `${((i / (samples.length - 1)) * (w - 2) + 1).toFixed(1)},${(h - 1 - (v / max) * (h - 2)).toFixed(1)}`)
     .join(' ')
-  const tone = secondsToFull(samples, window) !== undefined && secondsToFull(samples, window)! < 120 ? DARK.red : DARK.accent
+  const tone = burnRisk({ status: 'running', samples, window, tokenCount: samples[samples.length - 1]! }) ? DARK.red : DARK.accent
   return (
     `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">` +
     `<polyline points="${pts}" fill="none" stroke="${tone}" stroke-width="1.4" stroke-linejoin="round"/></svg>`
@@ -78,22 +78,49 @@ function Header(el: Elements, s: Snapshot, act: Actions) {
   )
 }
 
-function MapBox(el: Elements, s: Snapshot, width: number) {
+/**
+ * The pane's size in CSS pixels, from its size in cells of the code font.
+ * The desktop app's code font is about 7.8 px across and 19 px a line.
+ */
+export type PaneSize = { width: number; height: number; isWidget: boolean }
+const CELL_W = 7.8
+const CELL_H = 19
+
+export function paneSize(columns: number | undefined, rows: number | undefined, isWidget: boolean): PaneSize {
+  const width = Math.max(240, Math.round((columns ?? 60) * CELL_W))
+  const height = rows ? Math.round(rows * CELL_H) : Math.round(width * 1.2)
+  return { width, height, isWidget }
+}
+
+/**
+ * The map at `width` by `height` CSS pixels. Its own units are pixels over a
+ * zoom, so a bigger pane draws a somewhat bigger map rather than a sparser one.
+ */
+function MapBox(el: Elements, s: Snapshot, width: number, height: number, isGlance = false) {
   const { Svg } = el
+  const zoom = Math.max(0.8, Math.min(1.45, Math.min(width, height) / 460))
   const source = drawMap({
     now: s.now,
+    width: width / zoom,
+    height: height / zoom,
     session: s.session,
     tally: s.tally,
     events: s.events,
     agents: s.agents,
+    files: s.files,
     isDetailed: s.ui.view === 'detailed',
+    isGlance,
   })
-  const drawn = Math.min(W, width)
   const live = s.agents.filter(isLive)
   const alt =
     `Session map: context ${s.session.contextPct}%, ` +
-    `${live.length} active agents${live.length ? `: ${live.map(a => a.description).join(', ')}` : ''}.`
-  return <Svg source={source} alt={alt} isInteractive width={drawn} height={Math.round((drawn * mapHeight(s.agents.length)) / W)} />
+    `${live.length} active agents${live.length ? `: ${live.map(a => a.description).join(', ')}` : ''}. ` +
+    'Hover a node for details.'
+  return isGlance ? (
+    <Svg source={source} alt={alt} isInteractive width={120} height={120} />
+  ) : (
+    <Svg source={source} alt={alt} isInteractive width={Math.round(width)} height={Math.round(height)} />
+  )
 }
 
 function AgentRows(el: Elements, s: Snapshot, act: Actions, isDetailed: boolean) {
@@ -108,7 +135,7 @@ function AgentRows(el: Elements, s: Snapshot, act: Actions, isDetailed: boolean)
         const fill = pct(a.tokenCount, a.window)
         const dot = a.status === 'failed' || a.status === 'stopped' ? '✕' : live ? '●' : '✓'
         const tone = a.status === 'failed' || a.status === 'stopped' ? DARK.red : live ? DARK.accent : DARK.teal
-        const toFull = live ? secondsToFull(a.samples, a.window) : undefined
+        const toFull = burnRisk(a)
         return (
           <Box key={`agent-${a.id}`} flexDirection="column">
             <Box flexDirection="row" gap={1} alignItems="center">
@@ -131,12 +158,12 @@ function AgentRows(el: Elements, s: Snapshot, act: Actions, isDetailed: boolean)
               valueText={`${fill}%`}
               color={fill >= 90 ? DARK.red : fill >= 70 ? DARK.accent : DARK.ash}
             />
-            {a.label !== '' && (
+            {a.label !== '' && a.label !== a.description && (
               <Text dimColor wrap="truncate-end">
                 {a.label}
               </Text>
             )}
-            {toFull !== undefined && toFull < 120 && (
+            {toFull !== undefined && (
               <Text color={DARK.red}>Filling fast: about {Math.round(toFull)} s to a full window</Text>
             )}
             {isDetailed && (
@@ -289,33 +316,36 @@ function StationSummary(el: Elements, s: Snapshot) {
   ) : null
 }
 
-export function SimpleView(el: Elements, s: Snapshot, act: Actions, cols: number, rows: number) {
-  const { Box, Text } = el
+/** The header takes about this much of the pane, with its gap. */
+const HEADER_PX = 34
+
+/** The map alone, filling the pane; details live in its hover pop-ups. */
+export function SimpleView(el: Elements, s: Snapshot, act: Actions, size: PaneSize) {
+  const { Box } = el
+  if (size.isWidget) return MapBox(el, s, 120, 120, true)
   return (
     <Box flexDirection="column" gap={1}>
       {Header(el, s, act)}
-      {MapBox(el, s, Math.min(380, cols * 8))}
-      <Text weight="semibold">Agents</Text>
-      {AgentRows(el, s, act, false)}
-      <Text weight="semibold">Log</Text>
-      {Log(el, s, act, Math.max(6, Math.min(12, rows - 30)), false)}
+      {MapBox(el, s, size.width, Math.max(260, size.height - HEADER_PX))}
     </Box>
   )
 }
 
-export function DetailedView(el: Elements, s: Snapshot, act: Actions, cols: number, rows: number) {
+export function DetailedView(el: Elements, s: Snapshot, act: Actions, size: PaneSize) {
   const { Box, Text } = el
+  if (size.isWidget) return MapBox(el, s, 120, 120, true)
+  const mapH = Math.max(300, Math.min(size.width * 0.9, (size.height - HEADER_PX) * 0.65))
   return (
     <Box flexDirection="column" gap={1}>
       {Header(el, s, act)}
-      {MapBox(el, s, cols * 8)}
+      {MapBox(el, s, size.width, mapH)}
       {StationSummary(el, s)}
       <Text weight="semibold">Agents</Text>
       {AgentRows(el, s, act, true)}
       {SessionPanel(el, s)}
       {FilesPanel(el, s)}
       <Text weight="semibold">Log</Text>
-      {Log(el, s, act, Math.max(16, rows - 20), true)}
+      {Log(el, s, act, Math.max(16, Math.round(size.height / 19) - 20), true)}
     </Box>
   )
 }

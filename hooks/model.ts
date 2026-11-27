@@ -119,18 +119,18 @@ export function mergeAgents(
   nodes: readonly AgentNode[],
   readings: readonly AgentReading[],
   now: number,
-  nextTag: (type: string) => string,
+  nextTag: (type: string, n: number) => string = tagFor,
 ): AgentNode[] {
   const byId = new Map(nodes.map(n => [n.id, n]))
   for (const r of readings) {
-    const was = byId.get(r.id) ?? newAgent(r.id, nextTag(r.type), {}, r.startTime || now)
+    const was = byId.get(r.id) ?? newAgent(r.id, nextTag(r.type, byId.size + 1), {}, r.startTime || now)
     const sum = (k: UsageKey) => (r.usage ?? []).reduce((acc, u) => acc + (u[k] ?? 0), 0)
     const status = normaliseStatus(r.status)
     const effort =
       typeof r.effort === 'string' ? r.effort : typeof r.effort === 'number' ? String(r.effort) : was.effort
     byId.set(r.id, {
       ...was,
-      description: r.description || was.description,
+      description: r.description ? clip(r.description, 60) : was.description,
       type: r.type || was.type,
       parentId: r.parentId ?? was.parentId,
       status,
@@ -152,7 +152,34 @@ export function mergeAgents(
   return [...byId.values()]
 }
 
-/** Drop finished agents once they have lingered, keeping parents of kept ones. */
+/** A short tag for the log, numbered in the order agents appear: `explore-3`. */
+export function tagFor(type: string, n: number): string {
+  const base = type.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 10) || 'agent'
+  return `${base}-${n}`
+}
+
+/** The most agents kept for the session; the oldest finished go first. */
+export const MAX_AGENTS_KEPT = 60
+
+export function capAgents(nodes: readonly AgentNode[], max = MAX_AGENTS_KEPT): AgentNode[] {
+  if (nodes.length <= max) return [...nodes]
+  const done = nodes.filter(n => !isLive(n)).sort((a, b) => (a.endTime ?? 0) - (b.endTime ?? 0))
+  const drop = new Set(done.slice(0, nodes.length - max).map(n => n.id))
+  return nodes.filter(n => !drop.has(n.id))
+}
+
+/**
+ * Seconds until a live agent fills its window, when that is soon enough to
+ * warn about: it is past half full, has a few readings, and has under two
+ * minutes left at its recent rate. Undefined otherwise.
+ */
+export function burnRisk(a: { status: AgentState; samples: readonly number[]; window: number; tokenCount: number }): number | undefined {
+  if (!isLive(a) || a.samples.length < 3 || a.tokenCount < a.window * 0.5) return undefined
+  const left = secondsToFull(a.samples, a.window)
+  return left !== undefined && left < 120 ? left : undefined
+}
+
+/** The agents the map shows: live ones, recently finished ones, and their parents. */
 export function pruneAgents(nodes: readonly AgentNode[], now: number, linger = AGENT_LINGER): AgentNode[] {
   const keep = new Set(nodes.filter(n => isLive(n) || now - (n.endTime ?? now) < linger).map(n => n.id))
   for (const n of nodes) if (keep.has(n.id) && n.parentId) keep.add(n.parentId)

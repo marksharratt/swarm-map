@@ -7,6 +7,8 @@ import {
   MAX_EVENTS,
   MAX_FILES,
   bumpTally,
+  burnRisk,
+  capAgents,
   fmtMs,
   fmtTokens,
   fmtUsd,
@@ -18,6 +20,7 @@ import {
   pruneAgents,
   pushEvent,
   secondsToFull,
+  tagFor,
   touchFile,
 } from './model'
 import type { AgentReading } from './model'
@@ -335,4 +338,47 @@ test('classify Grep goes to search and omits the pattern', () => {
 test('modelShort aliases model ids', () => {
   expect(modelShort('claude-opus-5-5')).toBe('opus 5.5')
   expect(modelShort(undefined)).toBe('')
+})
+
+// tagFor, default numbering, capAgents, burnRisk
+
+test('tagFor shortens the type and numbers it', () => {
+  expect(tagFor('general-purpose', 3)).toBe('general-pu-3')
+  expect(tagFor('', 1)).toBe('agent-1')
+})
+
+test('mergeAgents numbers new agents by position and never retags existing ones', () => {
+  let nodes = mergeAgents([], [reading('a'), reading('b')], 5000)
+  expect(nodes.map(n => n.tag.slice(-2))).toEqual(['-1', '-2'])
+  const before = nodes.map(n => n.tag)
+  nodes = mergeAgents(nodes, [reading('c'), reading('a', { tokenCount: 50 })], 6000)
+  expect(nodes.find(n => n.id === 'c')!.tag.endsWith('-3')).toBe(true)
+  expect(nodes.filter(n => n.id !== 'c').map(n => n.tag)).toEqual(before)
+  nodes = mergeAgents(nodes, [reading('b', { status: 'completed' })], 7000)
+  expect(nodes.filter(n => n.id !== 'c').map(n => n.tag)).toEqual(before)
+})
+
+test('capAgents drops the oldest finished and keeps every live agent', () => {
+  const nodes: AgentNode[] = Array.from({ length: 65 }, (_, i) =>
+    i < 10
+      ? newAgent(`live${i}`, `t-${i}`, { status: 'running' }, 0)
+      : newAgent(`done${i}`, `t-${i}`, { status: 'completed', endTime: 1000 - i }, 0),
+  )
+  const kept = capAgents(nodes)
+  expect(kept).toHaveLength(60)
+  expect(kept.filter(n => n.id.startsWith('live'))).toHaveLength(10)
+  const dropped = nodes.filter(n => !kept.includes(n)).map(n => n.id)
+  // The smallest endTime values belong to the highest indices.
+  expect(dropped.sort()).toEqual(['done60', 'done61', 'done62', 'done63', 'done64'])
+})
+
+test('burnRisk is undefined unless a live, half-full agent is growing fast', () => {
+  const grow = [130_000, 140_000, 150_000, 160_000]
+  const live = { status: 'running' as const, samples: grow, window: 200_000, tokenCount: 160_000 }
+  expect(burnRisk({ ...live, status: 'completed' })).toBeUndefined()
+  expect(burnRisk({ ...live, samples: grow.slice(0, 2) })).toBeUndefined()
+  expect(burnRisk({ ...live, tokenCount: 90_000 })).toBeUndefined()
+  const left = burnRisk(live)
+  expect(left).toBeDefined()
+  expect(left!).toBeLessThan(120)
 })

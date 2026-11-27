@@ -96,7 +96,6 @@ export type MapSession = {
   turnAgents: number
   answeredAt: number
   compactedAt: number
-  agentSeq: number
 }
 
 export type FileTouch = { label: string; reads: number; edits: number; lastAt: number }

@@ -20,7 +20,6 @@ export const EMPTY_SESSION: MapSession = {
   turnAgents: 0,
   answeredAt: 0,
   compactedAt: 0,
-  agentSeq: 0,
 }
 
 export const DEFAULT_UI: UiState = { view: 'simple', filter: 'all' }

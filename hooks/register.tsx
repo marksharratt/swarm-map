@@ -5,25 +5,26 @@ import type { AgentNode, FileTouch, LogEvent, StationId, Tally, UiState, ViewMod
 import { classify, clip, modelShort } from './classify'
 import {
   bumpTally,
+  burnRisk,
+  capAgents,
   fmtTokens,
   isLive,
   mergeAgents,
   newAgent,
   patchEvent,
-  pruneAgents,
   pushEvent,
-  secondsToFull,
+  tagFor,
   touchFile,
 } from './model'
 import type { AgentReading } from './model'
 import { DEFAULT_UI, EMPTY_SESSION } from './state'
-import { DetailedView, SimpleView } from './views'
+import { DetailedView, SimpleView, paneSize } from './views'
 import type { Actions, Elements, Snapshot } from './views'
 
 // Bump a shape tag whenever that value's fields change in types/index.d.ts.
 export const events = atom({ plugin: 'swarm-map', key: 'events' }, [] as LogEvent[], { shape: 'events-1' })
 export const agents = atom({ plugin: 'swarm-map', key: 'agents' }, [] as AgentNode[], { shape: 'agents-1' })
-export const session = atom({ plugin: 'swarm-map', key: 'session' }, EMPTY_SESSION, { shape: 'session-1' })
+export const session = atom({ plugin: 'swarm-map', key: 'session' }, EMPTY_SESSION, { shape: 'session-2' })
 export const tally = atom({ plugin: 'swarm-map', key: 'tally' }, {} as Tally, { shape: 'tally-1' })
 export const files = atom({ plugin: 'swarm-map', key: 'files' }, [] as FileTouch[], { shape: 'files-1' })
 export const ui = atom({ plugin: 'swarm-map', key: 'ui' }, DEFAULT_UI, { shape: 'ui-1' })
@@ -36,50 +37,35 @@ const VIEW_KEY = 'view'
 let seq = 0
 const newId = (prefix: string) => `${prefix}-${Date.now().toString(36)}-${(seq++).toString(36)}`
 
-function tagFor(type: string, n: number): string {
-  const base = type.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 10) || 'agent'
-  return `${base}-${n}`
-}
-
-async function nextTag($: EngineInterface, type: string): Promise<string> {
-  let n = 0
-  await update($, session, s => {
-    n = s.agentSeq + 1
-    return { ...s, agentSeq: n }
-  })
-  return tagFor(type, n)
-}
-
 async function log($: EngineInterface, ev: Omit<LogEvent, 'id' | 't'> & { t?: number }): Promise<string> {
   const id = newId(ev.kind)
   await update($, events, list => pushEvent(list, { id, t: Date.now(), ...ev }))
   return id
 }
 
-/** Read `$.agent.list()` and fold it in; warn once per agent filling fast. */
+/**
+ * Read `$.agent.list()` and fold it in; warn once per agent filling fast.
+ * Finished agents stay in state (the log and the detailed list need them);
+ * the map picks which to draw.
+ */
 async function poll($: EngineInterface): Promise<void> {
   const now = Date.now()
   const list = (await $.agent.list()) as unknown as AgentReading[]
   const known = await read($, agents)
-  if (list.length === 0 && !known.some(isLive) && known.length === 0) return
-
-  // Tags for agents first seen here (spawned outside the Agent tool).
-  const tags = new Map<string, string>()
-  for (const r of list) if (!known.some(k => k.id === r.id)) tags.set(r.id, await nextTag($, r.type))
+  if (list.length === 0 && !known.some(isLive)) return
 
   const warnings: string[] = []
-  await update($, agents, nodes => {
-    const merged = mergeAgents(nodes, list, now, () => 'agent')
-      .map(n => (tags.has(n.id) && !nodes.some(o => o.id === n.id) ? { ...n, tag: tags.get(n.id)! } : n))
-      .map(n => {
-        if (n.warned || !isLive(n)) return n
-        const left = secondsToFull(n.samples, n.window)
-        if (left === undefined || left >= 120) return n
+  await update($, agents, nodes =>
+    capAgents(
+      mergeAgents(nodes, list, now).map(n => {
+        if (n.warned) return n
+        const left = burnRisk(n)
+        if (left === undefined) return n
         warnings.push(`${n.tag} (${clip(n.description, 32)}) may fill its context in about ${Math.round(left)} s`)
         return { ...n, warned: true }
-      })
-    return pruneAgents(merged, now)
-  })
+      }),
+    ),
+  )
   for (const w of warnings) {
     $.ui.toast(w)
     await log($, { loop: 'main', kind: 'warn', label: w, status: 'error' })
@@ -208,20 +194,16 @@ export const register: Register = on => {
     if (result.deny !== undefined || !result.agentId) return result
     const agentId = result.agentId
     const now = Date.now()
-    const tag = await nextTag($, e.subagentType)
-    await update($, agents, list =>
-      list.some(a => a.id === agentId)
-        ? list
-        : [
-            ...list,
-            newAgent(
-              agentId,
-              tag,
-              { description: clip(e.description, 60), type: e.subagentType, model: result.model },
-              now,
-            ),
-          ],
-    )
+    const fields = { description: clip(e.description, 60), type: e.subagentType, model: result.model }
+    let tag = ''
+    // A poll may have seen the agent first: keep its tag and fill in what it lacked.
+    await update($, agents, list => {
+      const was = list.find(a => a.id === agentId)
+      tag = was?.tag ?? tagFor(e.subagentType, list.length + 1)
+      return was
+        ? list.map(a => (a.id === agentId ? { ...a, ...fields } : a))
+        : capAgents([...list, newAgent(agentId, tag, fields, now)])
+    })
     await update($, session, s => ({ ...s, turnAgents: s.turnAgents + 1 }))
     await log($, {
       loop: 'main',
@@ -341,11 +323,12 @@ export const register: Register = on => {
       setFilter: filter => void update($, ui, (u): UiState => ({ ...u, filter })),
       openAgent: agentId => void $.ui.view({ agentId }),
     }
-    const cols = e.viewport?.columns ?? 60
-    const rows = e.viewport?.rows ?? 40
-    return snap.ui.view === 'detailed'
-      ? DetailedView(el, snap, act, cols, rows)
-      : SimpleView(el, snap, act, cols, rows)
+    const size = paneSize(
+      e.props.bodyColumns || e.viewport?.columns,
+      e.props.scroll?.bodyRows || e.viewport?.rows,
+      e.props.placement === 'widget',
+    )
+    return snap.ui.view === 'detailed' ? DetailedView(el, snap, act, size) : SimpleView(el, snap, act, size)
   })
 }
 
