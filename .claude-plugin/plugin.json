@@ -1,0 +1,10 @@
+{
+  "name": "swarm-map",
+  "version": "0.1.0",
+  "description": "A live map of the session beside the chat: tool stations, each subagent with its context use and estimated cost, and a running event log.",
+  "types": "./types/index.d.ts",
+  "license": "MIT",
+  "author": {
+    "name": "Mark"
+  }
+}
