@@ -4,7 +4,16 @@ A Claude Code mod that draws a live map of the session in a pane beside the chat
 
 ![The swarm map with three subagents running and one finished](swarm-map/docs/map.svg)
 
-This repository is a plugin marketplace with one plugin. Install it from the desktop app's Code tab:
+This repository is a plugin marketplace with one plugin. In the Claude desktop app:
+
+1. Open **Settings**, then **Plugins**.
+2. Choose **Add**, then **Add marketplace**, and pick or paste `marksharratt/swarm-map`.
+3. Install **swarm-map** from that marketplace's plugin list.
+4. Start a new Code session. The Swarm map pane opens when a session starts, or run `/swarm-map`.
+
+The search box at the top of the Plugins page only searches the plugin directory, so it will not find swarm-map.
+
+From the message box of a Code session, or the `claude` command line, one command does the same:
 
 ```text
 /plugin install swarm-map --marketplace marksharratt/swarm-map
