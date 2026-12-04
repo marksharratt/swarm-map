@@ -1,0 +1,4 @@
+# Written by the engine when it loads the mod
+swarm-map/.claude-plugin/types/
+swarm-map/tsconfig.json
+.DS_Store

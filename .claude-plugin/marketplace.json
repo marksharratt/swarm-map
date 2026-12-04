@@ -1,0 +1,14 @@
+{
+  "name": "swarm-map",
+  "owner": {
+    "name": "Mark"
+  },
+  "description": "Swarm map, a live session map mod for the Claude desktop app.",
+  "plugins": [
+    {
+      "name": "swarm-map",
+      "source": "./swarm-map",
+      "description": "A live map of the session beside the chat: tool stations, each subagent with its context use and estimated cost, and a running event log."
+    }
+  ]
+}
