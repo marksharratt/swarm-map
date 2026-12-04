@@ -30,17 +30,24 @@ function engine(on: Parameters<TestBody>[1]) {
   on('store.set', () => ({ value: undefined }))
 }
 
-test('the pane draws the map with the tool call in its pop-up on desktop', async ($, on) => {
+test('the pane draws the map, and the tool call shows in the details on desktop', async ($, on) => {
   engine(on)
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
   await $.tool.call({ tool: 'Read', file_path: '/a/b/c/notes.md' })
 
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  // Simple view is the map alone: the call shows in the Files pop-up inside it.
+  // The Map view draws no pop-ups: the call is in the details box once Files is picked.
   const map = await ui.find({ type: 'Svg' })
   expect(map).toBeDefined()
-  expect(JSON.stringify(map)).toContain('Read c/notes.md')
-  expect(JSON.stringify(map)).not.toContain('/a/b/c/notes.md')
+  expect(JSON.stringify(map)).not.toContain('Read c/notes.md')
+  await ui.press({ key: 'node-s-files' })
+  expect(await ui.find({ type: 'Text', text: /Read c\/notes\.md/ })).toBeDefined()
+  expect(JSON.stringify(await ui.find({ type: 'Svg' }))).not.toContain('/a/b/c/notes.md')
+  expect(JSON.stringify(await ui.find({ key: 'details' }))).not.toContain('/a/b/c/notes.md')
+
+  // The Details view keeps the hover pop-up inside the map.
+  await ui.press({ key: 'view-detailed' })
+  expect(JSON.stringify(await ui.find({ type: 'Svg' }))).toContain('Read c/notes.md')
   await ui.unmount()
 })
 
@@ -85,19 +92,39 @@ test('the SVG stays under the Svg limit with 20 agents and 300 events', () => {
   expect(svg.startsWith('<svg')).toBe(true)
 })
 
-test('the Details picker offers none, the core and the stations, and pinning draws a pinned pop-up', async ($, on) => {
+test('the Map view picks a node with buttons, and the details and ring follow', async ($, on) => {
   engine(on)
+  on('agent.spawn', () => ({ agentId: 'ag1', model: 'claude-sonnet-5-5' }))
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  await $.tool.call({ tool: 'Read', file_path: '/a/b/c/notes.md' })
+  await $.agent.spawn({
+    tool_use_id: 'tu1',
+    prompt: 'x',
+    description: 'Look around',
+    subagentType: 'Explore',
+    provider: { plugin: 'engine', tier: 'Engine' } as never,
+    parentModel: 'claude-opus-5-5',
+    background: true,
+    fork: false,
+  })
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  const pick = await ui.find({ key: 'pin' })
-  expect(pick).toBeDefined()
-  expect(pick?.type).toBe('Select')
-  const values = (pick?.props.options as { value: string }[]).map(o => o.value)
-  expect(values).toEqual(expect.arrayContaining(['none', 'core', 's-files']))
-  expect(JSON.stringify(await ui.find({ type: 'Svg' }))).not.toContain('pop pinned')
+  const svg = async () => JSON.stringify(await ui.find({ type: 'Svg' }))
 
-  await ui.select({ key: 'pin', value: 'core' })
-  expect(JSON.stringify(await ui.find({ type: 'Svg' }))).toContain('pop pinned')
+  expect(await ui.find({ key: 'node-core' })).toBeDefined()
+  expect(await ui.find({ key: 'node-s-files' })).toBeDefined()
+  expect(await ui.find({ key: 'node-s-web' })).toBeUndefined()
+  expect(JSON.stringify(await ui.find({ key: 'details' }))).toContain('context')
+  expect(await svg()).toContain('id=\\"sel-core\\"')
+  expect(await svg()).not.toContain('class=\\"pop')
+
+  await ui.press({ key: 'node-s-files' })
+  expect(JSON.stringify(await ui.find({ key: 'details' }))).toContain('Files: 1 call')
+  expect(await svg()).toContain('id=\\"sel-s-files\\"')
+  expect(await svg()).not.toContain('id=\\"sel-core\\"')
+
+  await ui.press({ key: 'node-a-ag1' })
+  expect(JSON.stringify(await ui.find({ key: 'details' }))).toContain('Look around')
+  expect(await svg()).toContain('id=\\"sel-a-ag1\\"')
   await ui.unmount()
 })
 
@@ -125,25 +152,13 @@ test('the status line starts with Idle when nothing runs', async ($, on) => {
   await ui.unmount()
 })
 
-test('with no agents the Pin menu offers only none, the core and the stations', async ($, on) => {
+test('with nothing used the Map view offers only the Claude button', async ($, on) => {
   engine(on)
   await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
-  const pick = await ui.find({ key: 'pin' })
-  const values = (pick?.props.options as { value: string }[]).map(o => o.value)
-  expect(values).toEqual([
-    'none',
-    'core',
-    's-files',
-    's-search',
-    's-shell',
-    's-web',
-    's-mcp',
-    's-agents',
-    's-skills',
-    's-memory',
-    's-plan',
-  ])
+  expect(await ui.find({ key: 'node-core' })).toBeDefined()
+  expect(await ui.find({ key: 'node-s-files' })).toBeUndefined()
+  expect(await ui.find({ key: 'pin' })).toBeUndefined()
   await ui.unmount()
 })
 

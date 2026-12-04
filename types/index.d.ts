@@ -106,8 +106,8 @@ export type UiState = {
   view: ViewMode
   /** 'all', 'main', 'errors' or an agent id. */
   filter: string
-  /** The pop-up kept open on the map: 'none', 'core', 's-<station>' or 'a-<agent>'. */
-  pinned: string
+  /** The node whose details the Map view shows: 'core', 's-<station>' or 'a-<agent>'. */
+  selected: string
 }
 
 declare module 'claude-code' {

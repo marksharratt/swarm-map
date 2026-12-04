@@ -8,13 +8,15 @@
 // time-bound animation starts with a negative `begin` equal to its age and
 // carries on from where the last frame left it.
 //
-// Pop-ups are plain SVG groups shown by CSS while their node is hovered
-// (`:has(#n-x:hover) #p-x`). The frame runs no script, so they cannot be
-// clicked open.
+// In the Details view, pop-ups are plain SVG groups shown by CSS while their
+// node is hovered (`:has(#n-x:hover) #p-x`). The frame runs no script, so they
+// cannot be clicked open. The Map view draws none: it rings the selected node,
+// and the pane shows that node's details below the map with the same lines.
 import type { AgentNode, FileTouch, LogEvent, MapSession, StationId, Tally } from '../types'
 import { STATIONS, clip, modelShort } from './classify'
 import { burnRisk, fmtMs, fmtTokens, fmtUsd, isLive, pct, pruneAgents } from './model'
 import { c, fillTone, themeStyle } from './palette'
+import type { Token } from './palette'
 
 const CORE_R = 40
 const ST_R = 21
@@ -47,8 +49,8 @@ export type MapInput = {
   isDetailed: boolean
   /** A minimised widget: the core alone, no stations or agents. */
   isGlance?: boolean
-  /** The pop-up kept open: 'core', 's-<station>' or 'a-<agent>'; anything else pins none. */
-  pinned?: string
+  /** The node whose details the Map view shows: 'core', 's-<station>' or 'a-<agent>'. */
+  selected?: string
   name?: string
 }
 
@@ -177,19 +179,22 @@ const hit = (p: Pt, r: number) =>
 // ---------------------------------------------------------------- pop-ups
 
 type Pop = { key: string; at: Pt; r: number; lines: PopLine[] }
-type PopLine = { text: string; tone?: string; bold?: boolean }
+/** One line of a node's details, shared by the pop-ups and the Map view's details box. */
+export type PopLine = { text: string; tone?: Token; bold?: boolean }
 
-const line = (text: string, tone?: string, bold?: boolean): PopLine => ({ text: clip(text, POP_MAX_CHARS), tone, bold })
+/** What a node's details are built from. */
+export type DetailInput = Pick<MapInput, 'now' | 'session' | 'tally' | 'events' | 'agents' | 'files'>
+
+const line = (text: string, tone?: Token, bold?: boolean): PopLine => ({ text: clip(text, POP_MAX_CHARS), tone, bold })
 
 /** The pop-up key for an agent: its id with anything outside [A-Za-z0-9_-] dropped. */
 export const agentKey = (id: string) => `a-${id.replace(/[^A-Za-z0-9_-]/g, '')}`
 
-function popups(g: Layout, pops: readonly Pop[], pinned: string | undefined): { svg: string; css: string } {
+function popups(g: Layout, pops: readonly Pop[]): { svg: string; css: string } {
   const svg: string[] = []
   const css: string[] = []
   for (const p of pops) {
     if (p.lines.length === 0) continue
-    const isPinned = p.key === pinned
     const width = Math.min(g.w - 12, Math.max(...p.lines.map(l => l.text.length)) * POP_CHAR + 20)
     const height = p.lines.length * POP_LINE + 12
     // An agent in the band below the ring opens upwards, into the ring's open
@@ -207,67 +212,73 @@ function popups(g: Layout, pops: readonly Pop[], pinned: string | undefined): { 
       .map(
         (l, i) =>
           `<text x="${r1(x + 10)}" y="${r1(y + 18 + i * POP_LINE)}" font-size="${POP_FONT}" ` +
-          `${l.bold ? 'font-weight="600" ' : ''}fill="${l.tone ?? c('ash')}">${esc(l.text)}</text>`,
+          `${l.bold ? 'font-weight="600" ' : ''}fill="${c(l.tone ?? 'ash')}">${esc(l.text)}</text>`,
       )
       .join('')
-    // A pinned pop-up is part of every frame, so it survives the redraws that
-    // close a hovered one; its node gets a ring so it is clear what it belongs to.
     svg.push(
-      `<g id="p-${p.key}" class="pop${isPinned ? ' pinned' : ''}">` +
-        (isPinned
-          ? `<circle cx="${r1(p.at.x)}" cy="${r1(p.at.y)}" r="${r1(p.r + 6)}" fill="none" stroke="${c('accent')}" ` +
-            `stroke-width="1.2" stroke-dasharray="3 3"/>`
-          : '') +
+      `<g id="p-${p.key}" class="pop">` +
         `<rect x="${r1(x)}" y="${r1(y)}" width="${r1(width)}" height="${r1(height)}" ` +
-        `rx="7" fill="${c('raised')}" stroke="${isPinned ? c('accent') : c('line')}" stroke-width="1" opacity="0.97"/>${rows}</g>`,
+        `rx="7" fill="${c('raised')}" stroke="${c('line')}" stroke-width="1" opacity="0.97"/>${rows}</g>`,
     )
-    if (!isPinned) css.push(`svg:has(#n-${p.key}:hover) #p-${p.key}{display:inline}`)
+    css.push(`svg:has(#n-${p.key}:hover) #p-${p.key}{display:inline}`)
   }
-  return {
-    svg: svg.join(''),
-    // While something is pinned, a hovered pop-up still shows, drawn above it.
-    css: `.pop{display:none;pointer-events:none}.pop.pinned{display:inline}.hit{cursor:default}${css.join('')}`,
-  }
+  return { svg: svg.join(''), css: `.pop{display:none;pointer-events:none}.hit{cursor:default}${css.join('')}` }
+}
+
+/** A dashed amber ring round the node the Map view's details box shows. */
+function selectionRing(p: Pop): string {
+  return (
+    `<circle id="sel-${p.key}" cx="${r1(p.at.x)}" cy="${r1(p.at.y)}" r="${r1(p.r + 6)}" fill="none" ` +
+    `stroke="${c('accent')}" stroke-width="1.4" stroke-dasharray="3 3" pointer-events="none"/>`
+  )
 }
 
 function eventLine(e: LogEvent, agents: readonly AgentNode[], showLoop: boolean): PopLine {
   const mark = e.status === 'running' ? '●' : e.status === 'error' ? '✕' : '·'
   const tag = showLoop && e.loop !== 'main' ? `[${agents.find(a => a.id === e.loop)?.tag ?? 'agent'}] ` : ''
   const time = e.status === 'running' ? 'running' : fmtMs(e.ms)
-  const tone = e.status === 'error' ? c('red') : e.status === 'running' ? c('accent') : undefined
+  const tone: Token | undefined = e.status === 'error' ? 'red' : e.status === 'running' ? 'accent' : undefined
   return line(`${mark} ${tag}${clip(e.label, 34)}  ${time}`, tone)
 }
 
-function stationPop(g: Layout, id: StationId, input: MapInput): Pop {
+function stationPop(g: Layout, id: StationId, input: DetailInput): Pop {
+  return { key: `s-${id}`, at: stationAt(g, id), r: ST_R, lines: stationLines(id, input) }
+}
+
+function stationLines(id: StationId, input: DetailInput): PopLine[] {
   const st = STATIONS.find(s => s.id === id)!
   const n = input.tally[id]
   const lines: PopLine[] = [
-    line(`${st.label}: ${n?.count ?? 0} call${n?.count === 1 ? '' : 's'}${n?.errors ? `, ${n.errors} failed` : ''}`, c('bone'), true),
+    line(`${st.label}: ${n?.count ?? 0} call${n?.count === 1 ? '' : 's'}${n?.errors ? `, ${n.errors} failed` : ''}`, 'bone', true),
   ]
   if (id === 'files' && input.files.length > 0) {
     for (const f of input.files.slice(0, 8)) {
       lines.push(line(`${clip(f.label, 30)}  ${f.reads}r${f.edits ? ` ${f.edits}e` : ''}`))
     }
-    lines.push(line('Recent', c('dim')))
+    lines.push(line('Recent', 'dim'))
   }
   if (id === 'agents') {
     for (const a of [...input.agents].sort((x, y) => y.startTime - x.startTime).slice(0, 8)) {
       lines.push(
         line(
           `${isLive(a) ? '●' : a.status === 'completed' ? '✓' : '✕'} ${a.tag}  ${clip(a.description, 22)}  ${fmtTokens(a.tokenCount)}`,
-          isLive(a) ? c('accent') : undefined,
+          isLive(a) ? 'accent' : undefined,
         ),
       )
     }
-    return { key: `s-${id}`, at: stationAt(g, id), r: ST_R, lines }
+    return lines
   }
   const recent = input.events.filter(e => e.kind === 'tool' && e.station === id).slice(-8).reverse()
-  if (recent.length === 0) lines.push(line('Nothing yet', c('dim')))
+  if (recent.length === 0) lines.push(line('Nothing yet', 'dim'))
   for (const e of recent) lines.push(eventLine(e, input.agents, true))
-  return { key: `s-${id}`, at: stationAt(g, id), r: ST_R, lines }
+  return lines
 }
 
-function agentPop(a: AgentNode, at: Pt, r: number, input: MapInput): Pop {
+function agentPop(a: AgentNode, at: Pt, r: number, input: DetailInput): Pop {
+  return { key: agentKey(a.id), at, r, lines: agentLines(a, input) }
+}
+
+function agentLines(a: AgentNode, input: DetailInput): PopLine[] {
   const live = isLive(a)
   const fill = pct(a.tokenCount, a.window)
   const left = burnRisk(a)
@@ -275,41 +286,59 @@ function agentPop(a: AgentNode, at: Pt, r: number, input: MapInput): Pop {
     .map(s => `${s.label} ${a.tally[s.id]!.count}`)
     .join(' · ')
   const lines: PopLine[] = [
-    line(a.description || a.type, c('bone'), true),
+    line(a.description || a.type, 'bone', true),
     line(`${a.tag} · ${a.type}${a.model ? ` · ${modelShort(a.model)}` : ''}${a.effort ? ` · ${a.effort}` : ''}`),
     line(
       `${a.status} · ${fmtMs((a.endTime ?? input.now) - a.startTime)}`,
-      live ? c('accent') : a.status === 'completed' ? c('teal') : c('red'),
+      live ? 'accent' : a.status === 'completed' ? 'teal' : 'red',
     ),
     line(`${fmtTokens(a.tokenCount)} of ${fmtTokens(a.window)} tokens (${fill}%) · ${fmtUsd(a.usd)} est.`),
   ]
   if (a.input + a.output + a.cacheRead + a.cacheWrite > 0) {
     lines.push(
-      line(`in ${fmtTokens(a.input)} · out ${fmtTokens(a.output)} · cache ${fmtTokens(a.cacheRead)}/${fmtTokens(a.cacheWrite)}`, c('dim')),
+      line(`in ${fmtTokens(a.input)} · out ${fmtTokens(a.output)} · cache ${fmtTokens(a.cacheRead)}/${fmtTokens(a.cacheWrite)}`, 'dim'),
     )
   }
-  if (a.label) lines.push(line(`Now: ${a.label}`, c('hot')))
-  if (left !== undefined) lines.push(line(`May fill its window in about ${Math.round(left)} s`, c('red')))
-  if (used) lines.push(line(used, c('dim')))
+  if (a.label) lines.push(line(`Now: ${a.label}`, 'hot'))
+  if (left !== undefined) lines.push(line(`May fill its window in about ${Math.round(left)} s`, 'red'))
+  if (used) lines.push(line(used, 'dim'))
   const recent = input.events.filter(e => e.loop === a.id && e.kind === 'tool').slice(-5).reverse()
   for (const e of recent) lines.push(eventLine(e, input.agents, false))
-  return { key: agentKey(a.id), at, r, lines }
+  return lines
 }
 
 function corePop(g: Layout, s: MapSession): Pop {
+  return { key: 'core', at: coreOf(g), r: CORE_R, lines: coreLines(s) }
+}
+
+function coreLines(s: MapSession): PopLine[] {
   const lines: PopLine[] = [
-    line(`${modelShort(s.model) || 'model'} · context ${s.contextPct}%`, c('bone'), true),
+    line(`${modelShort(s.model) || 'model'} · context ${s.contextPct}%`, 'bone', true),
     line(`${fmtTokens(s.contextTokens)} of ${fmtTokens(s.window)} tokens`),
     line(`Session ${fmtUsd(s.usd)} estimated${s.hasUnknownPrice ? ' (a price unknown)' : ''}`),
   ]
   const max = s.breakdownMax || s.window
   for (const b of [...s.breakdown].sort((x, y) => y.tokens - x.tokens).slice(0, 6)) {
-    lines.push(line(`${clip(b.name, 26)}  ${fmtTokens(b.tokens)} (${pct(b.tokens, max)}%)`, c('dim')))
+    lines.push(line(`${clip(b.name, 26)}  ${fmtTokens(b.tokens)} (${pct(b.tokens, max)}%)`, 'dim'))
   }
   for (const r of s.rateLimits) {
-    lines.push(line(`${r.kind.replace(/_/g, ' ')} limit ${Math.round(r.percentUsed)}%`, r.percentUsed >= 90 ? c('red') : c('dim')))
+    lines.push(line(`${r.kind.replace(/_/g, ' ')} limit ${Math.round(r.percentUsed)}%`, r.percentUsed >= 90 ? 'red' : 'dim'))
   }
-  return { key: 'core', at: coreOf(g), r: CORE_R, lines }
+  return lines
+}
+
+/**
+ * The details of one node, as its pop-up shows them: 'core', 's-<station>' or
+ * 'a-<agent>'. Undefined for a key that names nothing in the session.
+ */
+export function nodeDetails(key: string, input: DetailInput): PopLine[] | undefined {
+  if (key === 'core') return coreLines(input.session)
+  if (key.startsWith('s-')) {
+    const st = STATIONS.find(x => `s-${x.id}` === key)
+    return st ? stationLines(st.id, input) : undefined
+  }
+  const a = input.agents.find(x => agentKey(x.id) === key)
+  return a ? agentLines(a, input) : undefined
 }
 
 // ---------------------------------------------------------------- drawing
@@ -732,18 +761,13 @@ export function drawMap(input: MapInput): string {
   }
   pops.unshift(corePop(g, input.session))
   for (const s of STATIONS) pops.push(stationPop(g, s.id, input))
-  // A pinned agent that has left the map keeps its pop-up, by the Agents station.
-  const pinned = input.pinned
-  if (pinned?.startsWith('a-') && !pops.some(p => p.key === pinned)) {
-    const a = input.agents.find(x => agentKey(x.id) === pinned)
-    if (a) pops.push(agentPop(a, stationAt(g, 'agents'), ST_R, input))
-  }
-  // The pinned one goes first so a hovered pop-up draws over it.
-  pops.sort((x, y) => Number(y.key === pinned) - Number(x.key === pinned))
-  const pop = popups(g, pops, pinned)
+  // The Details view hovers pop-ups; the Map view rings its selected node and
+  // shows the details below the map, outside the redrawn frame.
+  const pop = input.isDetailed ? popups(g, pops) : { svg: '', css: '' }
+  const chosen = input.isDetailed ? undefined : pops.find(p => p.key === input.selected)
   return (
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${r1(g.w)} ${r1(g.h)}" ` +
     `width="${r1(g.w)}" height="${r1(g.h)}" preserveAspectRatio="xMidYMid meet">` +
-    `<style>${themeStyle()}${pop.css}</style>${body.join('')}${pop.svg}</svg>`
+    `<style>${themeStyle()}${pop.css}</style>${body.join('')}${chosen ? selectionRing(chosen) : ''}${pop.svg}</svg>`
   )
 }

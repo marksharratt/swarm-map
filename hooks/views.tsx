@@ -2,7 +2,8 @@
 // own elements; the map itself is one Svg.
 import type { AgentNode, FileTouch, LogEvent, MapSession, Tally, UiState } from '../types'
 import { STATIONS, modelShort } from './classify'
-import { agentKey, drawMap, shownAgents } from './draw-map'
+import { agentKey, drawMap, nodeDetails, shownAgents } from './draw-map'
+import type { PopLine } from './draw-map'
 import { burnRisk, fmtMs, fmtTokens, fmtUsd, foldLog, isLive, pct } from './model'
 import { DARK } from './palette'
 
@@ -19,7 +20,7 @@ export type Snapshot = {
 export type Actions = {
   setView: (view: UiState['view']) => void
   setFilter: (filter: string) => void
-  setPinned: (pinned: string) => void
+  select: (key: string) => void
   openAgent: (agentId: string) => void
 }
 
@@ -63,24 +64,29 @@ function tagOf(agents: readonly AgentNode[], loop: string): string {
 }
 
 /**
- * What the Pin menu offers: nothing, the core, each station, then the agents
- * on the map (running or just finished), plus whichever agent is pinned now.
+ * The Map view's node buttons: Claude, the stations used this session, then
+ * the agents on the map (running first), plus the selected agent if it has
+ * left the map but is still known.
  */
-export function pinOptions(s: Snapshot): { value: string; label: string }[] {
+export function nodeOptions(s: Snapshot): { value: string; label: string }[] {
   const onMap = new Set(shownAgents(s.agents, s.now).map(x => x.node.id))
   const agents = [...s.agents]
-    .filter(a => onMap.has(a.id) || agentKey(a.id) === s.ui.pinned)
-    .sort((a, b) => Number(isLive(b)) - Number(isLive(a)) || b.startTime - a.startTime)
-    .slice(0, 12)
+    .filter(a => onMap.has(a.id) || agentKey(a.id) === s.ui.selected)
+    .sort((a, b) => Number(isLive(b)) - Number(isLive(a)) || a.startTime - b.startTime)
+    .slice(0, 8)
   return [
-    { value: 'none', label: 'None' },
     { value: 'core', label: 'Claude' },
-    ...STATIONS.map(st => ({ value: `s-${st.id}`, label: st.label })),
-    ...agents.map(a => ({
-      value: agentKey(a.id),
-      label: `${isLive(a) ? '● ' : ''}${a.tag}: ${a.description.slice(0, 28) || a.type}`,
+    ...STATIONS.filter(st => (s.tally[st.id]?.count ?? 0) > 0 || `s-${st.id}` === s.ui.selected).map(st => ({
+      value: `s-${st.id}`,
+      label: st.label,
     })),
+    ...agents.map(a => ({ value: agentKey(a.id), label: `${isLive(a) ? '● ' : ''}${a.tag}` })),
   ]
+}
+
+/** The selection, or Claude when it names nothing the session still knows. */
+export function selectedKey(s: Snapshot): string {
+  return nodeDetails(s.ui.selected, s) ? s.ui.selected : 'core'
 }
 
 /** The live state first: what is running, then context and spend. The disc already names the model. */
@@ -97,11 +103,8 @@ function statusLine(s: Snapshot): string {
  * The view switch is a pair of real buttons, the current view marked primary.
  */
 function Header(el: Elements, s: Snapshot, act: Actions) {
-  const { Box, Text, Button, Select } = el
+  const { Box, Text, Button } = el
   const detailed = s.ui.view === 'detailed'
-  const options = pinOptions(s)
-  // A pin whose agent has gone from state reads as none.
-  const pinned = options.some(o => o.value === s.ui.pinned) ? s.ui.pinned : 'none'
   return (
     <Box flexDirection="row" flexWrap="wrap" alignItems="center" columnGap={2} rowGap={1}>
       <Box flexGrow={1} flexShrink={1} minWidth={24}>
@@ -110,7 +113,6 @@ function Header(el: Elements, s: Snapshot, act: Actions) {
         </Text>
       </Box>
       <Box flexDirection="row" alignItems="center" gap={1} flexShrink={0}>
-        <Select key="pin" label="Pin" options={options} value={pinned} onSelect={(v: string) => act.setPinned(v)} />
         <Button key="view-simple" variant={detailed ? 'secondary' : 'primary'} onPress={() => act.setView('simple')}>
           Map
         </Button>
@@ -154,13 +156,13 @@ function MapBox(el: Elements, s: Snapshot, width: number, height: number, isGlan
     files: s.files,
     isDetailed: s.ui.view === 'detailed',
     isGlance,
-    pinned: s.ui.pinned,
+    selected: selectedKey(s),
   })
   const live = s.agents.filter(isLive)
   const alt =
     `Session map: context ${s.session.contextPct}%, ` +
     `${live.length} active agents${live.length ? `: ${live.map(a => a.description).join(', ')}` : ''}. ` +
-    'Hover a node for details.'
+    (s.ui.view === 'detailed' ? 'Hover a node for details.' : 'Pick a node below the map for its details.')
   return isGlance ? (
     <Svg source={source} alt={alt} isInteractive width={120} height={120} />
   ) : (
@@ -361,20 +363,80 @@ function StationSummary(el: Elements, s: Snapshot) {
   ) : null
 }
 
+/** Host theme colours for a details line, so the box reads in light and dark. */
+function lineProps(l: PopLine): { color?: string; dimColor?: boolean; weight?: 'semibold' } {
+  if (l.bold) return { weight: 'semibold' }
+  switch (l.tone) {
+    case 'red':
+      return { color: 'error' }
+    case 'accent':
+    case 'hot':
+      return { color: 'warning' }
+    case 'teal':
+      return { color: 'success' }
+    case 'dim':
+      return { dimColor: true }
+    default:
+      return {}
+  }
+}
+
+/** The most lines the details box shows; the map's height allows for this many. */
+const DETAIL_LINES = 12
+
+/**
+ * The Map view's node buttons and, below them, the selected node's details:
+ * the same lines its pop-up would show, drawn as pane text so a redraw of the
+ * map never closes them.
+ */
+function NodeDetails(el: Elements, s: Snapshot, act: Actions) {
+  const { Box, Text, Button } = el
+  const key = selectedKey(s)
+  const lines = (nodeDetails(key, s) ?? []).slice(0, DETAIL_LINES)
+  return (
+    <Box flexDirection="column" gap={1}>
+      <Box flexDirection="row" flexWrap="wrap" gap={1}>
+        {nodeOptions(s).map(o => (
+          <Button
+            key={`node-${o.value}`}
+            variant={o.value === key ? 'primary' : 'secondary'}
+            onPress={() => act.select(o.value)}
+          >
+            {o.label}
+          </Button>
+        ))}
+      </Box>
+      <Box key="details" flexDirection="column" borderStyle="round" borderDimColor paddingX={1}>
+        {lines.map((l, i) => (
+          <Text key={`d-${i}`} mono tabular wrap="truncate-end" {...lineProps(l)}>
+            {l.text}
+          </Text>
+        ))}
+      </Box>
+    </Box>
+  )
+}
+
 /** The header takes about this much of the pane, with its gap. */
 const HEADER_PX = 34
+/** The node buttons and the details box below the Map view's map. */
+const DETAILS_PX = (DETAIL_LINES + 5) * CELL_H
 
-/** The map alone, filling the pane; details live in its hover pop-ups. */
+/**
+ * The map, then the node buttons and the selected node's details. There are
+ * no pop-ups here, so nothing closes when the map redraws.
+ */
 export function SimpleView(el: Elements, s: Snapshot, act: Actions, size: PaneSize) {
   const { Box } = el
   if (size.isWidget) return MapBox(el, s, 120, 120, true)
-  // No taller than about its width: a tall pane gets a compact map and free
-  // space below it, not a stretched ring of mostly idle stations.
-  const mapH = Math.max(260, Math.min(size.height - HEADER_PX, size.width * 1.05))
+  // No taller than about its width: a tall pane gets a compact map and the
+  // details below it, not a stretched ring of mostly idle stations.
+  const mapH = Math.max(260, Math.min(size.height - HEADER_PX - DETAILS_PX, size.width * 1.05))
   return (
     <Box flexDirection="column" gap={1}>
       {Header(el, s, act)}
       {MapBox(el, s, size.width, mapH)}
+      {NodeDetails(el, s, act)}
     </Box>
   )
 }

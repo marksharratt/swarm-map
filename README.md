@@ -15,23 +15,25 @@ The mod targets the Claude desktop app only. On any other surface the pane shows
 
 The map fits the pane. In a tall pane the agents sit in rows below the ring; in a wide pane they sit in columns beside it. The ring takes the rest of the space, and a bigger pane draws a somewhat bigger map. If there are more agents than fit, a "+N more" note shows how many are hidden.
 
-### Pop-ups
+### Node details
 
-Hover any node for a pop-up:
+The Map view has no pop-ups. Under the map, a row of buttons picks a node: **Claude**, the stations used so far, and the agents on the map (up to eight). The details box below shows what a pop-up used to:
 
 - **Claude disc:** model, context tokens, estimated session cost, what fills the context, and rate limits.
 - **A station:** its call count and its latest calls, with the agent that made each. **Files** also lists the files touched with read and edit counts; **Agents** lists every agent of the session.
 - **An agent:** its task, tag, type, model and effort, status and elapsed time, tokens and cost, input, output and cache tokens, what it is doing now, which stations it used, and its latest calls.
 
-Each update redraws the map, which closes a hovered pop-up. To keep one open, pick its node in the **Pin** menu in the header (Claude, the stations, and the agents on the map): the pinned pop-up is drawn into every update, outlined in amber with a dashed ring on its node, and its figures stay live. Hovering another node still shows that one on top. An agent in the band below the ring opens its pop-up above itself, so it does not cover its neighbours. A pinned agent that has left the map keeps its pop-up beside the Agents station. Pick **None** to unpin.
+It starts on Claude, stays open and live across redraws, and the chosen node has a dashed amber ring on the map. If the chosen node is no longer known, the box falls back to Claude.
 
-The map is drawn in a frame that runs no script, so clicking a node does nothing. To open an agent's transcript, use its name in the Details view.
+The Details view keeps hover pop-ups with the same lines. Each update redraws the map, which closes a hovered pop-up. An agent in the band below the ring opens its pop-up above itself, so it does not cover its neighbours.
+
+The map is drawn in a frame that runs no script, so clicking a node does nothing. Use the buttons below the map instead. To open an agent's transcript, use its name in the Details view.
 
 ## Map view and Details view
 
 Two buttons at the top right, **Map** and **Details**, switch between them; the current view is highlighted. In a narrow pane they move to their own line under the status.
 
-- **Map view.** The map alone, at most about as tall as it is wide, under a one-line header: what is running, context and estimated cost. The details are in the pop-ups.
+- **Map view.** The map alone, at most about as tall as it is wide, under a one-line header: what is running, context and estimated cost. Buttons under the map pick a node, and a details box shows its figures.
 - **Details view.** A shorter map with a tick on each agent for each station it used. Below it: a per-station summary, one row per agent (status, task, tag, tokens, cost, elapsed time, context bar, current activity, token trend, model, effort, input, output and cache tokens, and tool count), a session panel (context breakdown and rate limits), the files touched, and the event log with filters.
 
 When the desktop app minimises the pane to a widget, it shows the Claude disc and the number of active agents.

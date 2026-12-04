@@ -2,7 +2,7 @@ import { describe, expect, test } from 'claude-code/testing'
 
 import type { AgentNode, FileTouch, LogEvent, MapSession } from '../types'
 import { STATIONS } from './classify'
-import { MIN_H, MIN_W, agentKey, drawMap, layout, shownAgents } from './draw-map'
+import { MIN_H, MIN_W, agentKey, drawMap, layout, nodeDetails, shownAgents } from './draw-map'
 import type { MapInput } from './draw-map'
 import { AGENT_LINGER, newAgent } from './model'
 
@@ -172,44 +172,49 @@ describe('shownAgents', () => {
   })
 })
 
-describe('the pinned pop-up', () => {
-  const pinnedGroups = (svg: string) => svg.match(/<g id="p-[^"]*" class="pop pinned"/g) ?? []
+describe('the selected node', () => {
+  const rings = (svg: string) => svg.match(/<circle id="sel-[^"]*"/g) ?? []
 
-  test('a pinned core pop-up is always shown and has no hover rule', () => {
-    const svg = drawMap(input({ pinned: 'core' }))
-    expect(svg).toContain('<g id="p-core" class="pop pinned"')
-    expect(svg).not.toContain('svg:has(#n-core:hover) #p-core')
-    expect(svg).toContain('svg:has(#n-s-files:hover) #p-s-files')
+  test('the Map view has no pop-ups, the Details view keeps them', () => {
+    const simple = drawMap(input({ isDetailed: false, agents: agents(2) }))
+    expect(simple).not.toContain('class="pop"')
+    const detailed = drawMap(input({ isDetailed: true, agents: agents(2) }))
+    expect(detailed).toContain('<g id="p-core" class="pop"')
+    expect(detailed).toContain('<g id="p-s-files" class="pop"')
+    expect(detailed).not.toContain('pinned')
   })
 
-  test('the pinned pop-up is drawn first so a hovered one draws over it', () => {
-    const svg = drawMap(input({ pinned: 's-files' }))
-    const first = svg.indexOf('<g id="p-')
-    expect(first).toBeGreaterThanOrEqual(0)
-    expect(svg.slice(first)).toMatch(/^<g id="p-s-files" class="pop pinned"/)
-    expect(svg.indexOf('class="pop"')).toBeGreaterThan(first)
+  test('a selected core or station gets a ring in the Map view only', () => {
+    expect(drawMap(input({ isDetailed: false, selected: 'core' }))).toContain('id="sel-core"')
+    expect(drawMap(input({ isDetailed: false, selected: 's-files' }))).toContain('id="sel-s-files"')
+    expect(rings(drawMap(input({ isDetailed: true, selected: 'core' })))).toHaveLength(0)
   })
 
-  test('a pinned agent that is shown has exactly one pinned pop-up', () => {
+  test('a selected agent on the map gets exactly one ring', () => {
     const key = agentKey('a1')
-    const svg = drawMap(input({ agents: agents(4), pinned: key }))
-    expect(svg.match(new RegExp(`id="p-${key}"`, 'g'))).toHaveLength(1)
-    expect(svg).toContain(`<g id="p-${key}" class="pop pinned"`)
+    const svg = drawMap(input({ isDetailed: false, agents: agents(4), selected: key }))
+    expect(svg.match(new RegExp(`id="sel-${key}"`, 'g'))).toHaveLength(1)
+    expect(rings(svg)).toHaveLength(1)
   })
 
-  test('a pinned agent that has left the map keeps its pop-up', () => {
-    const old = agents(1, { status: 'completed', endTime: NOW - AGENT_LINGER - 1000 })
-    expect(shownAgents(old, NOW)).toHaveLength(0)
-    const key = agentKey('a0')
-    const svg = drawMap(input({ agents: old, pinned: key }))
-    expect(svg.match(new RegExp(`id="p-${key}"`, 'g'))).toHaveLength(1)
-    expect(svg).toContain(`<g id="p-${key}" class="pop pinned"`)
-  })
-
-  test('none or an unknown key pins nothing', () => {
-    for (const pinned of ['none', 'bogus', 'a-missing', undefined]) {
-      expect(pinnedGroups(drawMap(input({ agents: agents(2), pinned })))).toHaveLength(0)
+  test('an unknown or missing selection draws no ring', () => {
+    for (const selected of ['none', 'bogus', 'a-missing', undefined]) {
+      expect(rings(drawMap(input({ isDetailed: false, agents: agents(2), selected })))).toHaveLength(0)
     }
+  })
+
+  test('nodeDetails gives the pop-up lines for the core, a station and an agent', () => {
+    const list = agents(2)
+    const all = input({ agents: list })
+    for (const key of ['core', 's-files', agentKey('a0')]) {
+      const lines = nodeDetails(key, all)
+      expect(lines?.length).toBeGreaterThan(0)
+      expect(lines![0]!.bold).toBe(true)
+    }
+    expect(nodeDetails('core', all)![0]!.text).toContain('context 25%')
+    expect(nodeDetails(agentKey('a0'), all)![0]!.text).toBe('Task number 0')
+    expect(nodeDetails('bogus', all)).toBeUndefined()
+    expect(nodeDetails('a-missing', all)).toBeUndefined()
   })
 
   test('agentKey drops characters outside [A-Za-z0-9_-]', () => {
@@ -218,13 +223,13 @@ describe('the pinned pop-up', () => {
 })
 
 describe('design polish', () => {
-  test('a pinned agent pop-up in the lower band opens above its node', () => {
+  test('an agent pop-up in the lower band opens above its node', () => {
     const list = agents(4)
     const shown = shownAgents(list, NOW)
     const g = layout(560, 760, shown.length)
     const key = agentKey(shown[0]!.node.id)
-    const svg = drawMap(input({ width: 560, height: 760, agents: list, pinned: key }))
-    const group = svg.match(new RegExp(`<g id="p-${key}" class="pop pinned">(.*?)</g>`))
+    const svg = drawMap(input({ width: 560, height: 760, agents: list, isDetailed: true }))
+    const group = svg.match(new RegExp(`<g id="p-${key}" class="pop">(.*?)</g>`))
     expect(group).not.toBeNull()
     const rect = group![1]!.match(/<rect x="[^"]*" y="([\d.-]+)" width="[^"]*" height="([\d.-]+)"/)
     expect(rect).not.toBeNull()
