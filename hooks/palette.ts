@@ -53,6 +53,19 @@ export function themeStyle(): string {
   )
 }
 
+/**
+ * The host app's own theme colours for pane text and bars, so they read in
+ * light and dark alike. The map's SVG uses the tokens above instead.
+ */
+export const HOST = {
+  red: 'error',
+  accent: 'warning',
+  hot: 'claude',
+  teal: 'success',
+  ash: 'inactive',
+  line: 'subtle',
+} as const
+
 /** Context fill colour band: ash under 70%, amber to 89%, red from 90%. */
 export function fillTone(pct: number): Token {
   if (pct >= 90) return 'red'

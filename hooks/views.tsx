@@ -5,7 +5,7 @@ import { STATIONS, modelShort } from './classify'
 import { agentKey, drawMap, nodeDetails, shownAgents } from './draw-map'
 import type { PopLine } from './draw-map'
 import { burnRisk, fmtMs, fmtTokens, fmtUsd, foldLog, isLive, pct } from './model'
-import { DARK } from './palette'
+import { HOST, c, themeStyle } from './palette'
 
 export type Snapshot = {
   now: number
@@ -51,10 +51,11 @@ function sparkline(samples: readonly number[], window: number): string {
   const pts = samples
     .map((v, i) => `${((i / (samples.length - 1)) * (w - 2) + 1).toFixed(1)},${(h - 1 - (v / max) * (h - 2)).toFixed(1)}`)
     .join(' ')
-  const tone = burnRisk({ status: 'running', samples, window, tokenCount: samples[samples.length - 1]! }) ? DARK.red : DARK.accent
+  const tone = burnRisk({ status: 'running', samples, window, tokenCount: samples[samples.length - 1]! }) ? 'red' : 'accent'
   return (
     `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">` +
-    `<polyline points="${pts}" fill="none" stroke="${tone}" stroke-width="1.4" stroke-linejoin="round"/></svg>`
+    `<style>${themeStyle()}</style>` +
+    `<polyline points="${pts}" fill="none" stroke="${c(tone)}" stroke-width="1.4" stroke-linejoin="round"/></svg>`
   )
 }
 
@@ -181,7 +182,7 @@ function AgentRows(el: Elements, s: Snapshot, act: Actions, isDetailed: boolean)
         const elapsed = (a.endTime ?? s.now) - a.startTime
         const fill = pct(a.tokenCount, a.window)
         const dot = a.status === 'failed' || a.status === 'stopped' ? '✕' : live ? '●' : '✓'
-        const tone = a.status === 'failed' || a.status === 'stopped' ? DARK.red : live ? DARK.accent : DARK.teal
+        const tone = a.status === 'failed' || a.status === 'stopped' ? HOST.red : live ? HOST.accent : HOST.teal
         const toFull = burnRisk(a)
         return (
           <Box key={`agent-${a.id}`} flexDirection="column">
@@ -203,7 +204,7 @@ function AgentRows(el: Elements, s: Snapshot, act: Actions, isDetailed: boolean)
               value={fill}
               max={100}
               valueText={`${fill}%`}
-              color={fill >= 90 ? DARK.red : fill >= 70 ? DARK.accent : DARK.ash}
+              color={fill >= 90 ? HOST.red : fill >= 70 ? HOST.accent : HOST.ash}
             />
             {a.label !== '' && a.label !== a.description && (
               <Text dimColor wrap="truncate-end">
@@ -211,7 +212,7 @@ function AgentRows(el: Elements, s: Snapshot, act: Actions, isDetailed: boolean)
               </Text>
             )}
             {toFull !== undefined && (
-              <Text color={DARK.red}>Filling fast: about {Math.round(toFull)} s to a full window</Text>
+              <Text color={HOST.red}>Filling fast: about {Math.round(toFull)} s to a full window</Text>
             )}
             {isDetailed && (
               <Box flexDirection="row" gap={2} alignItems="center">
@@ -250,7 +251,7 @@ function Log(el: Elements, s: Snapshot, act: Actions, rows: number, isDetailed: 
               {f === 'all' ? 'All' : f === 'main' ? 'Main' : 'Errors'}
             </Button>
           ))}
-          {!filters.includes(s.ui.filter) && <Text color={DARK.accent}>[{tagOf(s.agents, s.ui.filter)}]</Text>}
+          {!filters.includes(s.ui.filter) && <Text color={HOST.accent}>[{tagOf(s.agents, s.ui.filter)}]</Text>}
         </Box>
       )}
       {shown.length === 0 && <Text dimColor>Nothing yet.</Text>}
@@ -258,11 +259,11 @@ function Log(el: Elements, s: Snapshot, act: Actions, rows: number, isDetailed: 
         const tag = tagOf(s.agents, e.loop)
         const tone =
           e.status === 'error' || e.kind === 'warn'
-            ? DARK.red
+            ? HOST.red
             : e.status === 'running'
-              ? DARK.accent
+              ? HOST.accent
               : e.kind === 'model'
-                ? DARK.hot
+                ? HOST.hot
                 : undefined
         const right = [
           e.kind === 'tool' && e.status === 'running' ? '' : e.ms !== undefined ? fmtMs(e.ms) : '-',
@@ -312,7 +313,7 @@ function SessionPanel(el: Elements, s: Snapshot) {
           value={b.tokens}
           max={max}
           valueText={`${fmtTokens(b.tokens)} (${pct(b.tokens, max)}%)`}
-          color={b.name.toLowerCase().includes('free') ? DARK.line : DARK.ash}
+          color={b.name.toLowerCase().includes('free') ? HOST.line : HOST.ash}
         />
       ))}
       {ss.rateLimits.map(r => (
@@ -322,7 +323,7 @@ function SessionPanel(el: Elements, s: Snapshot) {
           value={r.percentUsed}
           max={100}
           valueText={`${Math.round(r.percentUsed)}%${r.resetsAt ? `, resets ${r.resetsAt.slice(11, 16)}` : ''}`}
-          color={r.percentUsed >= 90 ? DARK.red : r.percentUsed >= 70 ? DARK.accent : DARK.teal}
+          color={r.percentUsed >= 90 ? HOST.red : r.percentUsed >= 70 ? HOST.accent : HOST.teal}
         />
       ))}
     </Box>
@@ -368,12 +369,10 @@ function lineProps(l: PopLine): { color?: string; dimColor?: boolean; weight?: '
   if (l.bold) return { weight: 'semibold' }
   switch (l.tone) {
     case 'red':
-      return { color: 'error' }
     case 'accent':
     case 'hot':
-      return { color: 'warning' }
     case 'teal':
-      return { color: 'success' }
+      return { color: HOST[l.tone] }
     case 'dim':
       return { dimColor: true }
     default:
