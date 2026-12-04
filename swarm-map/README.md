@@ -2,6 +2,10 @@
 
 A live map of a Claude Code session, drawn in a pane beside the chat. It shows what Claude is doing as it happens: which tools it reaches for, how full its context is, and what each subagent is up to, with its own context use and estimated cost. The visual style is inspired by [lot-map](https://github.com/alexeyw/lot-map).
 
+![The swarm map with three subagents running and one finished](docs/map.svg)
+
+*The Map view's map, drawn by the mod's own code from demo data. It follows the light or dark setting.*
+
 The mod targets the Claude desktop app only. On any other surface the pane shows a one-line note saying the map draws in the desktop app.
 
 ## Install
